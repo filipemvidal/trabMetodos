@@ -7,8 +7,10 @@ from abaqusConstants import (
     DC3D4,
     DC3D6,
     DC3D8,
+    DCC3D8D,
     FIXED,
     FROM_SECTION,
+    HEX,
     HEX_DOMINATED,
     MIDDLE_SURFACE,
     OFF,
@@ -146,23 +148,35 @@ class SimulacaoTransferenciaCalor:
                     constraint=FIXED
                 )
 
-        tipos_elemento = (
+        celulas_matriz = self.peca.sets['Set_Matriz'].cells
+        celulas_tubos = self.peca.sets['Set_Todos_Tubos'].cells
+        tipos_matriz = (
             mesh.ElemType(elemCode=DC3D8, elemLibrary=STANDARD),
             mesh.ElemType(elemCode=DC3D6, elemLibrary=STANDARD),
             mesh.ElemType(elemCode=DC3D4, elemLibrary=STANDARD),
         )
         self.peca.setElementType(
-            regions=(self.peca.cells,),
-            elemTypes=tipos_elemento
+            regions=(celulas_matriz,),
+            elemTypes=tipos_matriz
+        )
+        self.peca.setElementType(
+            regions=(celulas_tubos,),
+            elemTypes=(mesh.ElemType(elemCode=DCC3D8D, elemLibrary=STANDARD),)
         )
         self.peca.setMeshControls(
-            regions=self.peca.cells,
+            regions=celulas_matriz,
             elemShape=HEX_DOMINATED,
+            technique=SWEEP
+        )
+        self.peca.setMeshControls(
+            regions=celulas_tubos,
+            elemShape=HEX,
             technique=SWEEP
         )
         self.peca.generateMesh()
 
     def configurar_transferencia_calor(self):
+        print("\nConfigurando transferencia de calor...")
         centros_x = self.geometria['centros_x']
         centros_y = self.geometria['centros_y']
         coordenadas_quentes = []
@@ -232,6 +246,102 @@ class SimulacaoTransferenciaCalor:
                 magnitude=CONSTANTES['TEMPERATURAS']['tubo_frio'],
                 amplitude=UNSET
             )
+
+        self._configurar_fluxo_massa(assembly, instancia)
+
+    def _configurar_fluxo_massa(self, assembly, instancia):
+        labels_nos = {
+            0: set(),
+            1: set(),
+        }
+        indice_tubo = 1
+        for linha in self.matriz_secoes:
+            for tipo_fluido in linha:
+                conjunto_tubo = self.peca.sets[
+                    'Set_Tubo_{}'.format(indice_tubo)
+                ]
+                for elemento in conjunto_tubo.elements:
+                    labels_nos[tipo_fluido].update(elemento.connectivity)
+                indice_tubo += 1
+
+        tipos_presentes = set(
+            valor for linha in self.matriz_secoes for valor in linha
+        )
+        for tipo_fluido in tipos_presentes:
+            if not labels_nos[tipo_fluido]:
+                raise RuntimeError(
+                    "Nenhum no de malha foi encontrado para os tubos do tipo {}.".format(
+                        tipo_fluido
+                    )
+                )
+
+        nomes_conjuntos = {
+            0: 'Set_Nos_Fluxo_Frio',
+            1: 'Set_Nos_Fluxo_Quente',
+        }
+        for tipo_fluido in (0, 1):
+            if labels_nos[tipo_fluido]:
+                nos = instancia.nodes.sequenceFromLabels(
+                    labels=tuple(sorted(labels_nos[tipo_fluido]))
+                )
+                assembly.Set(
+                    name=nomes_conjuntos[tipo_fluido],
+                    nodes=nos
+                )
+
+        materiais = CONSTANTES['MATERIAIS']
+        velocidades = CONSTANTES['VELOCIDADES']
+        fluxo_quente = (
+            materiais['FluidoQuente']['densidade']
+            * velocidades['FluidoQuente']
+        )
+        fluxo_frio = (
+            materiais['FluidoFrio']['densidade']
+            * velocidades['FluidoFrio']
+        )
+        dados_fluxo = ['*MASS FLOW RATE, OP=NEW']
+        if labels_nos[1]:
+            dados_fluxo.append(
+                '{}, 0.0, 0.0, {:.12g}'.format(
+                    nomes_conjuntos[1], -fluxo_quente
+                )
+            )
+        if labels_nos[0]:
+            dados_fluxo.append(
+                '{}, 0.0, 0.0, {:.12g}'.format(
+                    nomes_conjuntos[0], fluxo_frio
+                )
+            )
+        texto_fluxo = '\n'.join(dados_fluxo) + '\n'
+
+        keyword_block = self.modelo.keywordBlock
+        keyword_block.synchVersions(storeNodesAndElements=False)
+        blocos = keyword_block.sieBlocks
+
+        indice_saida = None
+        indices_fluxo = []
+        for indice_bloco, bloco in enumerate(blocos):
+            bloco_maiusculo = bloco.strip().upper()
+            if bloco_maiusculo.startswith('*MASS FLOW RATE'):
+                indices_fluxo.append(indice_bloco)
+            if 'OUTPUT REQUESTS' in bloco_maiusculo:
+                indice_saida = indice_bloco
+
+        if indice_saida is None or indice_saida == 0:
+            raise RuntimeError(
+                "Nao foi possivel localizar a secao OUTPUT REQUESTS para "
+                "inserir *MASS FLOW RATE."
+            )
+
+        if (
+            len(indices_fluxo) == 1
+            and indices_fluxo[0] == indice_saida - 1
+        ):
+            keyword_block.replace(indices_fluxo[0], texto_fluxo)
+        else:
+            for indice_bloco in reversed(indices_fluxo):
+                keyword_block.replace(indice_bloco, '')
+            keyword_block.insert(indice_saida - 1, texto_fluxo)
 
     def executar_job(self):
         nome_job = CONSTANTES['JOB']['nome_padrao']

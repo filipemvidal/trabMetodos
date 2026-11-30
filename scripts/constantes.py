@@ -30,6 +30,10 @@ CONSTANTES = {
         'tubo_quente': 100.0,
         'tubo_frio': 0.0,
     },
+    'VELOCIDADES': {
+        'FluidoQuente': 1.0,
+        'FluidoFrio': 1.0,
+    },
     'MALHA': {
         'fator_raio': 0.8,
         'fator_espaco': 0.9,
