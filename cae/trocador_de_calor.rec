@@ -1,0 +1,31 @@
+# -*- coding: mbcs -*-
+from part import *
+from material import *
+from section import *
+from assembly import *
+from step import *
+from interaction import *
+from load import *
+from mesh import *
+from optimization import *
+from job import *
+from sketch import *
+from visualization import *
+from connectorBehavior import *
+mdb.models['Model-2'].ConstrainedSketch(name='__edit__', objectToCopy=
+    mdb.models['Model-2'].parts['trocador3x3'].features['Solid extrude-1'].sketch)
+mdb.models['Model-2'].parts['trocador3x3'].projectReferencesOntoSketch(filter=
+    COPLANAR_EDGES, sketch=mdb.models['Model-2'].sketches['__edit__'], 
+    upToFeature=
+    mdb.models['Model-2'].parts['trocador3x3'].features['Solid extrude-1'])
+del mdb.models['Model-2'].sketches['__edit__']
+mdb.models['Model-2'].keywordBlock.synchVersions(storeNodesAndElements=False)
+mdb.models['Model-2'].keywordBlock.synchVersions(storeNodesAndElements=False)
+mdb.models['Model-2'].ConstrainedSketch(name='__edit__', objectToCopy=
+    mdb.models['Model-2'].parts['trocador3x3'].features['Partition face-1'].sketch)
+mdb.models['Model-2'].parts['trocador3x3'].projectReferencesOntoSketch(filter=
+    COPLANAR_EDGES, sketch=mdb.models['Model-2'].sketches['__edit__'], 
+    upToFeature=
+    mdb.models['Model-2'].parts['trocador3x3'].features['Partition face-1'])
+del mdb.models['Model-2'].sketches['__edit__']
+del mdb.models['Model-1']
