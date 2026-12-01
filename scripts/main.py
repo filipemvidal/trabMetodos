@@ -14,7 +14,7 @@ from constantes import CONSTANTES
 from entrada_parametros import EntradaParametros
 from geometria_bloco import ConstrutorGeometriaBloco
 from simulacao_termica import SimulacaoTransferenciaCalor
-
+from validacao import Validador
 
 def executar_simulacao(
     largura=None,
@@ -97,5 +97,13 @@ if __name__ == '__main__':
         parametros = EntradaParametros.obter_parametros_cae()
 
     if parametros is not None:
-        executar_simulacao(*parametros)
+        numero_execucoes = 3
+        Validador(
+            parametros,
+            numero_execucoes=numero_execucoes,
+            caminho_csv='temperaturas_validacao.csv'
+        ).executar()
+    
+    # if parametros is not None:
+    #     executar_simulacao(*parametros)
 
