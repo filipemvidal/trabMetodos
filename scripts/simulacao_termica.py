@@ -29,13 +29,15 @@ from constantes import CONSTANTES
 
 
 class SimulacaoTransferenciaCalor:
-    def __init__(self, geometria, matriz_secoes, comprimento, nome_modelo):
+    def __init__(self, geometria, matriz_secoes, comprimento, nome_modelo, nome_job, abrir_visualizacao):
         self.geometria = geometria
         self.matriz_secoes = matriz_secoes
         self.comprimento = comprimento
         self.nome_modelo = nome_modelo
         self.modelo = geometria['modelo']
         self.peca = geometria['peca']
+        self.nome_job = nome_job
+        self.abrir_visualizacao = abrir_visualizacao
         self.resultados = None
 
     def executar(self):
