@@ -36,13 +36,14 @@ class SimulacaoTransferenciaCalor:
         self.nome_modelo = nome_modelo
         self.modelo = geometria['modelo']
         self.peca = geometria['peca']
+        self.resultados = None
 
     def executar(self):
         self.criar_materiais_e_secoes()
         self.atribuir_secoes()
         self.gerar_malha()
         self.configurar_transferencia_calor()
-        # self.executar_job()
+        self.executar_job()
         return self.peca
 
     def criar_materiais_e_secoes(self):
@@ -214,13 +215,13 @@ class SimulacaoTransferenciaCalor:
 
         if 'F-Output-1' in self.modelo.fieldOutputRequests.keys():
             self.modelo.fieldOutputRequests['F-Output-1'].setValues(
-                variables=('HFL', 'NT', 'TEMP')
+                variables=('HFL', 'NT')
             )
         else:
             self.modelo.FieldOutputRequest(
                 name='F-Output-1',
                 createStepName='TransferenciaDeCalor',
-                variables=('HFL', 'NT', 'TEMP')
+                variables=('HFL', 'NT')
             )
 
         if coordenadas_quentes:
@@ -374,8 +375,148 @@ class SimulacaoTransferenciaCalor:
 
         import visualization
         odb = session.openOdb(name=nome_job + '.odb')
+        self.resultados = self.coletar_resultados(odb)
         viewport = session.viewports[session.currentViewportName]
         viewport.setValues(displayedObject=odb)
         viewport.odbDisplay.display.setValues(
             plotState=(CONTOURS_ON_DEF,)
         )
+
+    def coletar_resultados(self, odb, log=False):
+        nome_step = 'TransferenciaDeCalor'
+        if nome_step not in odb.steps:
+            raise RuntimeError(
+                "O resultado nao contem a etapa '{}'.".format(nome_step)
+            )
+
+        frames = odb.steps[nome_step].frames
+        if not frames:
+            raise RuntimeError(
+                "Nenhum frame de resultado foi encontrado na etapa '{}'.".format(
+                    nome_step
+                )
+            )
+
+        frame = frames[-1]
+        nome_variavel_temperatura = None
+        for nome_variavel in ('NT11', 'NT'):
+            if nome_variavel in frame.fieldOutputs:
+                nome_variavel_temperatura = nome_variavel
+                break
+        if nome_variavel_temperatura is None:
+            raise RuntimeError(
+                "A variavel de temperatura nodal nao foi encontrada. "
+                "Variaveis disponiveis: {}.".format(
+                    ', '.join(sorted(frame.fieldOutputs.keys()))
+                )
+            )
+
+        nome_instancia = 'INSTANCIA_BLOCO'
+        instancia = None
+        for instancia_candidata in odb.rootAssembly.instances.values():
+            if instancia_candidata.name.upper() == nome_instancia:
+                instancia = instancia_candidata
+                break
+        if instancia is None:
+            raise RuntimeError(
+                "A instancia '{}' nao foi encontrada no resultado.".format(
+                    nome_instancia
+                )
+            )
+
+        valores_nt = frame.fieldOutputs[nome_variavel_temperatura].getSubset(
+            region=instancia
+        ).values
+        temperaturas_por_no = dict(
+            (valor.nodeLabel, float(valor.data))
+            for valor in valores_nt
+        )
+        nos_por_label = dict(
+            (no.label, no) for no in instancia.nodes
+        )
+        tolerancia_z = max(1.0, abs(self.comprimento)) * 1e-8
+        resultados_tubos = []
+        indice_tubo = 1
+
+        for linha in self.matriz_secoes:
+            for tipo_fluido in linha:
+                if tipo_fluido == 1:
+                    conjunto_tubo = self.peca.sets[
+                        'Set_Tubo_{}'.format(indice_tubo)
+                    ]
+                    labels_nos_tubo = set()
+                    for elemento in conjunto_tubo.elements:
+                        labels_nos_tubo.update(elemento.connectivity)
+
+                    labels_sem_no = labels_nos_tubo.difference(nos_por_label)
+                    if labels_sem_no:
+                        raise RuntimeError(
+                            "Nos da malha do tubo quente {} nao foram "
+                            "encontrados na instancia do ODB.".format(
+                                indice_tubo
+                            )
+                        )
+
+                    labels_saida = [
+                        label for label in labels_nos_tubo
+                        if abs(nos_por_label[label].coordinates[2])
+                        <= tolerancia_z
+                    ]
+                    if not labels_saida:
+                        raise RuntimeError(
+                            "Nenhum no de saida em z=0 foi encontrado para "
+                            "o tubo quente {}.".format(indice_tubo)
+                        )
+
+                    temperaturas_saida = []
+                    for label in labels_saida:
+                        if label not in temperaturas_por_no:
+                            raise RuntimeError(
+                                "A temperatura {} do no {} do tubo {} nao "
+                                "esta disponivel no resultado.".format(
+                                    nome_variavel_temperatura, label,
+                                    indice_tubo
+                                )
+                            )
+                        temperaturas_saida.append(
+                            temperaturas_por_no[label]
+                        )
+
+                    resultados_tubos.append({
+                        'tubo': indice_tubo,
+                        'temperatura_media_saida': (
+                            sum(temperaturas_saida)
+                            / float(len(temperaturas_saida))
+                        ),
+                        'numero_nos': len(temperaturas_saida),
+                    })
+                indice_tubo += 1
+
+        if not resultados_tubos:
+            raise RuntimeError(
+                "Nenhum tubo quente foi encontrado para coletar resultados."
+            )
+
+        media_das_medias = (
+            sum(
+                resultado['temperatura_media_saida']
+                for resultado in resultados_tubos
+            )
+            / float(len(resultados_tubos))
+        )
+        resultados = {
+            'T_tubos': resultados_tubos,
+            'T_media': media_das_medias,
+        }
+
+        if log:
+            print("\nTemperatura media de saida por tubo quente:")
+            for resultado in resultados_tubos:
+                print(
+                    "Tubo {}: {:.6f}".format(
+                        resultado['tubo'],
+                        resultado['temperatura_media_saida']
+                    )
+                )
+            print("Media das medias: {:.6f}".format(media_das_medias))
+        return resultados

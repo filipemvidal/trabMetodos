@@ -26,7 +26,10 @@ def executar_simulacao(
     diametro_tubo_quente=None,
     matriz_secoes=None,
     nome_modelo='Model-1',
-    nome_peca='Bloco_Particionado'
+    nome_peca='Bloco_Particionado',
+    nome_job=None,
+    retornar_simulacao=False,
+    abrir_visualizacao=True
 ):
     padrao = CONSTANTES['PARAMETROS_PADRAO']
     if largura is None:
@@ -77,9 +80,14 @@ def executar_simulacao(
         geometria,
         matriz_secoes,
         comprimento,
-        nome_modelo
+        nome_modelo,
+        nome_job=nome_job,
+        abrir_visualizacao=abrir_visualizacao
     )
-    return simulacao.executar()
+    simulacao.executar()
+    if retornar_simulacao:
+        return simulacao
+    return simulacao.peca
 
 
 if __name__ == '__main__':
@@ -90,3 +98,4 @@ if __name__ == '__main__':
 
     if parametros is not None:
         executar_simulacao(*parametros)
+

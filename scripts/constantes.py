@@ -2,7 +2,7 @@ CONSTANTES = {
     'PARAMETROS_PADRAO': {
         'largura': 1.0,
         'altura': 1.0,
-        'comprimento': 10.0,
+        'comprimento': 2.0,
         'furos_na_linha': 3,
         'furos_na_coluna': 3,
         'diametro_tubo_frio': 0.2,
