@@ -42,7 +42,7 @@ class SimulacaoTransferenciaCalor:
         self.atribuir_secoes()
         self.gerar_malha()
         self.configurar_transferencia_calor()
-        # self.executar_job()
+        self.executar_job()
         return self.peca
 
     def criar_materiais_e_secoes(self):

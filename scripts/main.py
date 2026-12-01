@@ -14,7 +14,7 @@ from constantes import CONSTANTES
 from entrada_parametros import EntradaParametros
 from geometria_bloco import ConstrutorGeometriaBloco
 from simulacao_termica import SimulacaoTransferenciaCalor
-
+from extrair_resultados import extrair_odb_para_csv
 
 def executar_simulacao(
     largura=None,
@@ -90,3 +90,14 @@ if __name__ == '__main__':
 
     if parametros is not None:
         executar_simulacao(*parametros)
+
+        nome_job = CONSTANTES['JOB']['nome_padrao']
+        caminho_odb = nome_job + '.odb'
+        pasta_resultados = 'resultados'
+
+        extrair_odb_para_csv(
+            caminho_odb=caminho_odb,
+            pasta_saida=pasta_resultados,
+            nome_instancia='Instancia_Bloco',
+            nome_passo='TransferenciaDeCalor'
+        )
