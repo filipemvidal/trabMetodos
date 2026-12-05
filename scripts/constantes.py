@@ -1,52 +1,90 @@
 CONSTANTES = {
-    'PARAMETROS_PADRAO': {
-        'largura': 1.0,
-        'altura': 1.0,
-        'comprimento': 2.0,
-        'furos_na_linha': 3,
-        'furos_na_coluna': 3,
-        'diametro_tubo_frio': 0.2,
-        'diametro_tubo_quente': 0.2,
+    "PARAMETROS_PADRAO": {
+        "largura": 1.0,
+        "altura": 1.0,
+        "comprimento": 2.0,
+        "furos_na_linha": 3,
+        "furos_na_coluna": 3,
+        "diametro_tubo_frio": 0.2,
+        "diametro_tubo_quente": 0.2,
     },
-    'GAP_MINIMO': 0.01,
-    'MATERIAIS': {
-        'FluidoFrio': {
-            'condutividade': 0.607,
-            'densidade': 997.0,
-            'calor_especifico': 4180.0,
+    "GAP_MINIMO": 0.01,
+    "MATERIAIS": {
+        "FluidoFrio": {
+            "condutividade": 0.607,
+            "densidade": 997.0,
+            "calor_especifico": 4180.0,
         },
-        'FluidoQuente': {
-            'condutividade': 0.607,
-            'densidade': 997.0,
-            'calor_especifico': 4180.0,
+        "FluidoQuente": {
+            "condutividade": 0.607,
+            "densidade": 997.0,
+            "calor_especifico": 4180.0,
         },
-        'Solido': {
-            'condutividade': 205.0,
-            'densidade': 2700.0,
-            'calor_especifico': 900.0,
+        "Solido": {
+            "condutividade": 205.0,
+            "densidade": 2700.0,
+            "calor_especifico": 900.0,
         },
     },
-    'TEMPERATURAS': {
-        'tubo_quente': 100.0,
-        'tubo_frio': 0.0,
+    "TEMPERATURAS": {
+        "tubo_quente": 100.0,
+        "tubo_frio": 0.0,
     },
-    'VELOCIDADES': {
-        'FluidoQuente': 1.0,
-        'FluidoFrio': 1.0,
+    "VELOCIDADES": {
+        "FluidoQuente": 1.0,
+        "FluidoFrio": 1.0,
     },
-    'MALHA': {
-        'fator_raio': 0.8,
-        'fator_espaco': 0.9,
-        'fator_comprimento': 10.0,
-        'deviation_factor': 0.1,
-        'min_size_factor': 0.1,
-        'numero_arestas_z': 25,
-        'proporcao_extremos_z': 0.01,
-        'limite_elementos_comprimento': 25.0,
-        'fator_area_sketch': 4.0,
+    "MALHA": {
+        "fator_raio": 0.8,
+        "fator_espaco": 0.9,
+        "fator_comprimento": 10.0,
+        "deviation_factor": 0.1,
+        "min_size_factor": 0.1,
+        "numero_arestas_z": 25,
+        "proporcao_extremos_z": 0.01,
+        "limite_elementos_comprimento": 25.0,
+        "fator_area_sketch": 4.0,
+        "max_elementos_alvo": 60000,
+        "max_elementos_absoluto": 120000,
+        "fator_refinamento_local_min": 0.25,
     },
-    'JOB': {
-        'memoria_percentual': 90,
-        'nome_padrao': 'Job_TransferenciaDeCalor',
+    "JOB": {
+        "memoria_percentual": 90,
+        "nome_padrao": "Job_TransferenciaDeCalor",
+    },
+    "ESTUDO_PARAMETRICO": {
+        "estrategia": "univariado",
+        "valores": {
+            "largura": [0.8, 1.0, 1.2],
+            "altura": [0.8, 1.0, 1.2],
+            "comprimento": [1.5, 2.0, 2.5],
+            "furos_na_linha": [2, 3, 4],
+            "furos_na_coluna": [2, 3, 4],
+            "diametro_tubo_frio": [0.15, 0.20, 0.25],
+            "diametro_tubo_quente": [0.15, 0.20, 0.25],
+        },
+    },
+    "OTIMIZACAO": {
+        "variaveis": {
+            "largura": {"min": 0.5, "max": 2.0, "tipo": "float"},
+            "altura": {"min": 0.5, "max": 2.0, "tipo": "float"},
+            "comprimento": {"min": 1.0, "max": 4.0, "tipo": "float"},
+            "furos_na_linha": {"min": 1, "max": 6, "tipo": "int"},
+            "furos_na_coluna": {"min": 1, "max": 6, "tipo": "int"},
+            "diametro_tubo_frio": {"min": 0.05, "max": 0.35, "tipo": "float"},
+            "diametro_tubo_quente": {"min": 0.05, "max": 0.35, "tipo": "float"},
+        },
+        "pesos_objetivo": {
+            "transferencia_calor": 0.6,
+            "massa_solido": 0.3,
+        },
+        "tolerancias": {
+            "funcao_objetivo": 1e-4,
+            "variaveis": 1e-3,
+            "restricoes": 1e-4,
+        },
+        "max_iteracoes": 50,
+        "max_avaliacoes": 200,
+        "semente_aleatoria": 42,
     },
 }
