@@ -1,6 +1,18 @@
 import os
 import sys
 
+from abaqus import *
+from abaqusConstants import *
+import caeModules
+import step
+import material
+import section
+import assembly
+import interaction
+import load
+import mesh
+import job
+
 try:
     caminho_script = __file__
 except NameError:
@@ -120,7 +132,7 @@ def _executar_modo_unico(parametros=None):
             abrir_visualizacao=True,
             limpar_mdb=False,
             limpar_arquivos_job=False,
-            manter_odb=True,
+            manter_odb=True
         )
     return executar_simulacao(
         abrir_visualizacao=True,

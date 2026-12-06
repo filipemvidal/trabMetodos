@@ -273,15 +273,15 @@ class SimulacaoTransferenciaCalor:
             name="TransferenciaDeCalor", previous="Initial", response=STEADY_STATE
         )
 
-        if "F-Output-1" in self.modelo.fieldOutputRequests.keys():
+        if "F-Output-1" in self.modelo.fieldOutputRequests:
             self.modelo.fieldOutputRequests["F-Output-1"].setValues(
-                variables=("HFL", "NT")
+                variables=("NT", "HFL", "RFL")
             )
         else:
             self.modelo.FieldOutputRequest(
                 name="F-Output-1",
                 createStepName="TransferenciaDeCalor",
-                variables=("HFL", "NT"),
+                variables=("NT", "HFL", "RFL"),
             )
 
         for coordenadas, nome_set, nome_bc, chave_temp in configs_bc:
@@ -372,14 +372,101 @@ class SimulacaoTransferenciaCalor:
     def _resolver_nome_job(self, nome_job=None):
         return nome_job or self.nome_job or CONSTANTES["JOB"]["nome_padrao"]
 
+    def _ler_texto_arquivo(self, caminho):
+        if not os.path.exists(caminho):
+            return ""
+        try:
+            with open(caminho, "rb") as arquivo:
+                return arquivo.read().decode("latin-1", "ignore")
+        except Exception:
+            return ""
+
+    def _job_concluido_por_sta(self, nome_job, caminho_odb):
+        caminho_sta = nome_job + ".sta"
+        if not os.path.exists(caminho_sta) or not os.path.exists(caminho_odb):
+            return False
+        if os.path.getsize(caminho_odb) <= 0:
+            return False
+        conteudo_sta = self._ler_texto_arquivo(caminho_sta).upper()
+        return "THE ANALYSIS HAS COMPLETED SUCCESSFULLY" in conteudo_sta
+
+    def _extrair_diagnostico_erro_job(self, nome_job):
+        detalhes = []
+
+        for extensao in (".msg", ".dat"):
+            caminho = nome_job + extensao
+            conteudo = self._ler_texto_arquivo(caminho)
+            if not conteudo:
+                continue
+            linhas = [linha.strip() for linha in conteudo.splitlines()]
+            for indice, linha in enumerate(linhas):
+                if "***ERROR" in linha.upper():
+                    bloco = [linha]
+                    for proxima in linhas[indice + 1 : indice + 6]:
+                        if not proxima or proxima.startswith("***"):
+                            break
+                        bloco.append(proxima)
+                    detalhes.append("{} -> {}".format(caminho, " | ".join(bloco)))
+                    break
+            if detalhes:
+                break
+
+        if not detalhes:
+            caminho_log = nome_job + ".log"
+            conteudo_log = self._ler_texto_arquivo(caminho_log)
+            if conteudo_log:
+                linhas_log = [
+                    linha.strip()
+                    for linha in conteudo_log.splitlines()
+                    if linha.strip()
+                ]
+                erros_log = [
+                    linha for linha in linhas_log if "ERROR" in linha.upper()
+                ]
+                if erros_log:
+                    detalhes.append(
+                        "{} -> {}".format(caminho_log, " | ".join(erros_log[-3:]))
+                    )
+                elif linhas_log:
+                    detalhes.append(
+                        "{} (fim) -> {}".format(
+                            caminho_log, " | ".join(linhas_log[-3:])
+                        )
+                    )
+
+        if not detalhes:
+            caminho_sta = nome_job + ".sta"
+            conteudo_sta = self._ler_texto_arquivo(caminho_sta)
+            if conteudo_sta:
+                linhas_sta = [
+                    linha.strip()
+                    for linha in conteudo_sta.splitlines()
+                    if linha.strip()
+                ]
+                if linhas_sta:
+                    detalhes.append(
+                        "{} (fim) -> {}".format(
+                            caminho_sta, " | ".join(linhas_sta[-2:])
+                        )
+                    )
+
+        if not detalhes:
+            return "Nenhum arquivo de log (.msg/.dat/.log/.sta) encontrado em '{}'.".format(
+                os.getcwd()
+            )
+        return " ; ".join(detalhes)
+
     def executar_job(self):
         nome_job = self._resolver_nome_job()
         caminho_odb = nome_job + ".odb"
 
         odb = None
         manter_odb_aberto = False
+        sucesso = False
         try:
             self._fechar_odb_se_aberto(caminho_odb)
+            # Remove arquivos residuais antigos para nao ler um .sta desatualizado
+            self.limpar_arquivos_disco(nome_job=nome_job, manter_odb=False)
 
             print("\nSubmetendo e executando o job '{}'...".format(nome_job))
             job = mdb.Job(
@@ -407,14 +494,25 @@ class SimulacaoTransferenciaCalor:
             job.submit(consistencyChecking=OFF)
             job.waitForCompletion()
 
-            if job.status != COMPLETED:
+            status_job = getattr(job, "status", None)
+            concluido_por_sta = self._job_concluido_por_sta(nome_job, caminho_odb)
+
+            if status_job != COMPLETED and not concluido_por_sta:
+                diagnostico = self._extrair_diagnostico_erro_job(nome_job)
                 raise RuntimeError(
-                    "Job '{}' nao foi concluido com sucesso (status: {}).".format(
-                        nome_job, job.status
+                    "Job '{}' nao foi concluido com sucesso "
+                    "(status: {}, sta_ok: {}). Diagnostico: {}".format(
+                        nome_job, status_job, concluido_por_sta, diagnostico
                     )
                 )
 
-            print("Job '{}' finalizado com sucesso!".format(nome_job))
+            if status_job != COMPLETED and concluido_por_sta:
+                print(
+                    "Job '{}' concluido com sucesso (validado via .sta; "
+                    "job.status={}).".format(nome_job, status_job)
+                )
+            else:
+                print("Job '{}' finalizado com sucesso!".format(nome_job))
 
             if self.abrir_visualizacao:
                 import visualization
@@ -430,6 +528,8 @@ class SimulacaoTransferenciaCalor:
 
                 odb = openOdb(path=caminho_odb, readOnly=True)
                 self.resultados = self.coletar_resultados(odb)
+
+            sucesso = True
         finally:
             if odb is not None and not manter_odb_aberto:
                 odb.close()
@@ -438,10 +538,17 @@ class SimulacaoTransferenciaCalor:
                 self.limpar_recursos_mdb(nome_job)
 
             if self.limpar_arquivos_job:
-                self.limpar_arquivos_disco(
-                    nome_job=nome_job,
-                    manter_odb=self.manter_odb or manter_odb_aberto,
-                )
+                if sucesso:
+                    self.limpar_arquivos_disco(
+                        nome_job=nome_job,
+                        manter_odb=self.manter_odb or manter_odb_aberto,
+                    )
+                else:
+                    print(
+                        "Arquivos do job '{}' mantidos em '{}' para diagnostico.".format(
+                            nome_job, os.getcwd()
+                        )
+                    )
 
     def limpar_arquivos_disco(self, nome_job=None, manter_odb=None):
         nome_job = self._resolver_nome_job(nome_job)

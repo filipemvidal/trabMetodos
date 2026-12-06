@@ -1,0 +1,152 @@
+{
+  "caminho_csv": "C:\\Users\\Usuario\\Documents\\GitHub\\trabMetodos\\scripts\\resultados_parametrico\\estudo_parametrico_resultados.csv", 
+  "data_execucao": "2026-12-05 21:14:03", 
+  "estrategia": "univariado", 
+  "graficos": [], 
+  "parametros_base": {
+    "altura": 1.0, 
+    "comprimento": 2.0, 
+    "diametro_tubo_frio": 0.2, 
+    "diametro_tubo_quente": 0.2, 
+    "furos_na_coluna": 3, 
+    "furos_na_linha": 3, 
+    "largura": 1.0
+  }, 
+  "resultado_base": {
+    "Q_medio": 6153940.79367058, 
+    "T_media_frio": 8.20612733401597, 
+    "T_media_quente": 86.7558115959168, 
+    "massa_solido": 3873.18597035536
+  }, 
+  "sensibilidade": {
+    "altura": {
+      "Q_medio_amplitude": 3506710.46174355, 
+      "Q_medio_amplitude_pct_base": 56.9831686608077, 
+      "Q_medio_max": 6153940.79367058, 
+      "Q_medio_min": 2647230.33192703, 
+      "Q_por_massa_max": 1588.85755571039, 
+      "Q_por_massa_min": 947.745821446409, 
+      "massa_solido_amplitude": 2160.0, 
+      "massa_solido_amplitude_pct_base": 55.7680425502992, 
+      "massa_solido_max": 4953.18597035536, 
+      "massa_solido_min": 2793.18597035536, 
+      "num_pontos_validos": 3, 
+      "valores_testados": [
+        0.8, 
+        1.0, 
+        1.2
+      ]
+    }, 
+    "comprimento": {
+      "Q_medio_amplitude": 639743.65484387, 
+      "Q_medio_amplitude_pct_base": 10.3956745164311, 
+      "Q_medio_max": 6473880.60415452, 
+      "Q_medio_min": 5834136.94931065, 
+      "Q_por_massa_max": 2008.38517057673, 
+      "Q_por_massa_min": 1337.16907036314, 
+      "massa_solido_amplitude": 1936.59298517768, 
+      "massa_solido_amplitude_pct_base": 50.0, 
+      "massa_solido_max": 4841.4824629442, 
+      "massa_solido_min": 2904.88947776652, 
+      "num_pontos_validos": 3, 
+      "valores_testados": [
+        1.5, 
+        2.0, 
+        2.5
+      ]
+    }, 
+    "diametro_tubo_frio": {
+      "Q_medio_amplitude": 3196180.98542894, 
+      "Q_medio_amplitude_pct_base": 51.937142273391, 
+      "Q_medio_max": 6153940.79367058, 
+      "Q_medio_min": 2957759.80824164, 
+      "Q_por_massa_max": 1588.85755571039, 
+      "Q_por_massa_min": 870.939495047044, 
+      "massa_solido_amplitude": 848.230016469243, 
+      "massa_solido_amplitude_pct_base": 21.9000590976379, 
+      "massa_solido_max": 4244.28660256065, 
+      "massa_solido_min": 3396.05658609141, 
+      "num_pontos_validos": 3, 
+      "valores_testados": [
+        0.15, 
+        0.2, 
+        0.25
+      ]
+    }, 
+    "diametro_tubo_quente": {
+      "Q_medio_amplitude": 3134041.94817596, 
+      "Q_medio_amplitude_pct_base": 50.9273984468516, 
+      "Q_medio_max": 6153940.79367058, 
+      "Q_medio_min": 3019898.84549462, 
+      "Q_por_massa_max": 1588.85755571039, 
+      "Q_por_massa_min": 864.933127273417, 
+      "massa_solido_amplitude": 678.584013175395, 
+      "massa_solido_amplitude_pct_base": 17.5200472781103, 
+      "massa_solido_max": 4170.0664761196, 
+      "massa_solido_min": 3491.4824629442, 
+      "num_pontos_validos": 3, 
+      "valores_testados": [
+        0.15, 
+        0.2, 
+        0.25
+      ]
+    }, 
+    "furos_na_coluna": {
+      "Q_medio_amplitude": 3590617.83117215, 
+      "Q_medio_amplitude_pct_base": 58.3466424451978, 
+      "Q_medio_max": 6153940.79367058, 
+      "Q_medio_min": 2563322.96249844, 
+      "Q_por_massa_max": 1588.85755571039, 
+      "Q_por_massa_min": 761.930450018739, 
+      "massa_solido_amplitude": 1017.87601976309, 
+      "massa_solido_amplitude_pct_base": 26.2800709171655, 
+      "massa_solido_max": 4382.12398023691, 
+      "massa_solido_min": 3364.24796047382, 
+      "num_pontos_validos": 3, 
+      "valores_testados": [
+        2, 
+        3, 
+        4
+      ]
+    }, 
+    "furos_na_linha": {
+      "Q_medio_amplitude": 5662588.15241959, 
+      "Q_medio_amplitude_pct_base": 92.0156423708795, 
+      "Q_medio_max": 9320602.8147204, 
+      "Q_medio_min": 3658014.66230081, 
+      "Q_por_massa_max": 2126.96008984586, 
+      "Q_por_massa_min": 1087.3201694044, 
+      "massa_solido_amplitude": 1017.87601976309, 
+      "massa_solido_amplitude_pct_base": 26.2800709171654, 
+      "massa_solido_max": 4382.12398023691, 
+      "massa_solido_min": 3364.24796047382, 
+      "num_pontos_validos": 3, 
+      "valores_testados": [
+        2, 
+        3, 
+        4
+      ]
+    }, 
+    "largura": {
+      "Q_medio_amplitude": 3557173.45542226, 
+      "Q_medio_amplitude_pct_base": 57.8031796971603, 
+      "Q_medio_max": 6153940.79367058, 
+      "Q_medio_min": 2596767.33824832, 
+      "Q_por_massa_max": 1588.85755571039, 
+      "Q_por_massa_min": 929.679357482219, 
+      "massa_solido_amplitude": 2160.0, 
+      "massa_solido_amplitude_pct_base": 55.7680425502992, 
+      "massa_solido_max": 4953.18597035536, 
+      "massa_solido_min": 2793.18597035536, 
+      "num_pontos_validos": 3, 
+      "valores_testados": [
+        0.8, 
+        1.0, 
+        1.2
+      ]
+    }
+  }, 
+  "simulacoes_executadas": 15, 
+  "tempo_total_s": 314.855, 
+  "total_casos": 22
+}
