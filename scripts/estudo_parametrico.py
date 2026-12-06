@@ -28,7 +28,6 @@ PARAMETROS_INTEIROS = ("furos_na_linha", "furos_na_coluna")
 
 COLUNAS_CSV = (
     "indice_caso",
-    "estrategia",
     "parametro_variado",
     "valor_variado",
     "largura",
@@ -39,26 +38,8 @@ COLUNAS_CSV = (
     "total_tubos",
     "diametro_tubo_frio",
     "diametro_tubo_quente",
-    "status",
-    "reutilizado_cache",
-    "Q_medio",
-    "Q_quente",
-    "Q_frio",
-    "T_media_quente",
-    "T_media_frio",
-    "massa_solido",
-    "volume_solido",
-    "volume_total",
-    "fracao_solido",
-    "Q_por_massa",
-    "Q_por_volume",
-    "erro_balanco_energia",
-    "delta_Q_percentual",
-    "delta_massa_percentual",
-    "num_elementos_total",
-    "num_nos_total",
+    "watts/metro",
     "tempo_execucao_s",
-    "observacao",
 )
 
 
@@ -69,7 +50,7 @@ def _garantir_diretorio(caminho):
 
 def _abrir_csv_escrita(caminho):
     if sys.version_info[0] >= 3:
-        return open(caminho, "w", newline="")
+        return open(caminho, "w", newline="", encoding="utf-8")
     return open(caminho, "wb")
 
 
@@ -248,6 +229,7 @@ class EstudoParametrico:
             "parametro_variado": parametro_variado,
             "valor_variado": valor_variado,
             "total_tubos": parametros["furos_na_linha"] * parametros["furos_na_coluna"],
+            "watts/metro": None,
             "status": "pendente",
             "reutilizado_cache": False,
             "Q_medio": None,
@@ -277,6 +259,7 @@ class EstudoParametrico:
         q_medio = resultados.get("Q_medio")
         massa_solido = resultados.get("massa_solido")
         volume_total = resultados.get("volume_total")
+        comprimento = registro.get("comprimento")
 
         registro["Q_medio"] = q_medio
         registro["Q_quente"] = resultados.get("Q_quente")
@@ -292,22 +275,48 @@ class EstudoParametrico:
         registro["num_nos_total"] = resultados.get("num_nos_total")
         registro["tempo_execucao_s"] = round(float(tempo_execucao), 3)
 
-        if _eh_numero_finito(q_medio) and _eh_numero_finito(massa_solido) and massa_solido > 0.0:
-            registro["Q_por_massa"] = q_medio / float(massa_solido)
-        if _eh_numero_finito(q_medio) and _eh_numero_finito(volume_total) and volume_total > 0.0:
-            registro["Q_por_volume"] = q_medio / float(volume_total)
+        if (
+            _eh_numero_finito(q_medio)
+            and _eh_numero_finito(comprimento)
+            and float(comprimento) > 0.0
+        ):
+            registro["watts/metro"] = float(q_medio) / float(comprimento)
+        if (
+            _eh_numero_finito(q_medio)
+            and _eh_numero_finito(massa_solido)
+            and float(massa_solido) > 0.0
+        ):
+            registro["Q_por_massa"] = float(q_medio) / float(massa_solido)
+        if (
+            _eh_numero_finito(q_medio)
+            and _eh_numero_finito(volume_total)
+            and float(volume_total) > 0.0
+        ):
+            registro["Q_por_volume"] = float(q_medio) / float(volume_total)
 
         if self.resultado_base is not None:
             q_base = self.resultado_base.get("Q_medio")
             m_base = self.resultado_base.get("massa_solido")
-            if _eh_numero_finito(q_medio) and _eh_numero_finito(q_base) and abs(q_base) > 1e-12:
-                registro["delta_Q_percentual"] = 100.0 * (q_medio - q_base) / float(q_base)
-            if _eh_numero_finito(massa_solido) and _eh_numero_finito(m_base) and abs(m_base) > 1e-12:
+            if (
+                _eh_numero_finito(q_medio)
+                and _eh_numero_finito(q_base)
+                and abs(float(q_base)) > 1e-12
+            ):
+                registro["delta_Q_percentual"] = (
+                    100.0 * (float(q_medio) - float(q_base)) / float(q_base)
+                )
+            if (
+                _eh_numero_finito(massa_solido)
+                and _eh_numero_finito(m_base)
+                and abs(float(m_base)) > 1e-12
+            ):
                 registro["delta_massa_percentual"] = (
-                    100.0 * (massa_solido - m_base) / float(m_base)
+                    100.0 * (float(massa_solido) - float(m_base)) / float(m_base)
                 )
 
-    def _avaliar_caso(self, indice_caso, total_casos, parametro_variado, valor_variado, parametros):
+    def _avaliar_caso(
+        self, indice_caso, total_casos, parametro_variado, valor_variado, parametros
+    ):
         registro = self._criar_registro_vazio(
             indice_caso, parametro_variado, valor_variado, parametros
         )
@@ -399,10 +408,13 @@ class EstudoParametrico:
                 "resultados": dict(resultados),
                 "observacao": "",
             }
+            wm = registro.get("watts/metro")
+            wm_str = "{:.2f} W/m".format(wm) if _eh_numero_finito(wm) else "N/A"
             print(
-                "  -> OK ({:.1f}s) | Q_medio={:.2f} W | massa={:.2f} kg | "
+                "  -> OK ({:.1f}s) | watts/metro={} | Q_medio={:.2f} W | massa={:.2f} kg | "
                 "T_q={:.2f} | T_f={:.2f}".format(
                     duracao,
+                    wm_str,
                     registro["Q_medio"],
                     registro["massa_solido"],
                     registro["T_media_quente"],
@@ -420,9 +432,7 @@ class EstudoParametrico:
                 "resultados": None,
                 "observacao": mensagem_erro,
             }
-            print(
-                "  -> ERRO ({:.1f}s): {}".format(duracao, mensagem_erro)
-            )
+            print("  -> ERRO ({:.1f}s): {}".format(duracao, mensagem_erro))
 
         return registro
 
@@ -433,7 +443,12 @@ class EstudoParametrico:
             escritor = csv.writer(arquivo)
             escritor.writerow(COLUNAS_CSV)
             for registro in self.registros:
-                escritor.writerow([registro.get(col, "") for col in COLUNAS_CSV])
+                escritor.writerow(
+                    [
+                        "" if registro.get(col) is None else registro.get(col)
+                        for col in COLUNAS_CSV
+                    ]
+                )
         finally:
             arquivo.close()
 
@@ -447,6 +462,14 @@ class EstudoParametrico:
         m_base = (
             self.resultado_base.get("massa_solido")
             if self.resultado_base is not None
+            else None
+        )
+        comp_base = self.parametros_base.get("comprimento")
+        wm_base = (
+            float(q_base) / float(comp_base)
+            if _eh_numero_finito(q_base)
+            and _eh_numero_finito(comp_base)
+            and float(comp_base) > 0.0
             else None
         )
 
@@ -463,7 +486,16 @@ class EstudoParametrico:
                 continue
 
             pontos_ordenados = sorted(pontos, key=lambda r: float(r[nome]))
-            valores_q = [r["Q_medio"] for r in pontos_ordenados if _eh_numero_finito(r["Q_medio"])]
+            valores_q = [
+                r["Q_medio"]
+                for r in pontos_ordenados
+                if _eh_numero_finito(r["Q_medio"])
+            ]
+            valores_wm = [
+                r["watts/metro"]
+                for r in pontos_ordenados
+                if _eh_numero_finito(r["watts/metro"])
+            ]
             valores_m = [
                 r["massa_solido"]
                 for r in pontos_ordenados
@@ -480,6 +512,7 @@ class EstudoParametrico:
 
             amp_q = max(valores_q) - min(valores_q)
             amp_m = max(valores_m) - min(valores_m)
+            amp_wm = (max(valores_wm) - min(valores_wm)) if valores_wm else None
             amp_q_pct = (
                 100.0 * amp_q / abs(q_base)
                 if _eh_numero_finito(q_base) and abs(q_base) > 1e-12
@@ -490,10 +523,21 @@ class EstudoParametrico:
                 if _eh_numero_finito(m_base) and abs(m_base) > 1e-12
                 else None
             )
+            amp_wm_pct = (
+                100.0 * amp_wm / abs(wm_base)
+                if _eh_numero_finito(amp_wm)
+                and _eh_numero_finito(wm_base)
+                and abs(wm_base) > 1e-12
+                else None
+            )
 
             sensibilidade[nome] = {
                 "num_pontos_validos": len(pontos_ordenados),
                 "valores_testados": [r[nome] for r in pontos_ordenados],
+                "watts_por_metro_min": min(valores_wm) if valores_wm else None,
+                "watts_por_metro_max": max(valores_wm) if valores_wm else None,
+                "watts_por_metro_amplitude": amp_wm,
+                "watts_por_metro_amplitude_pct_base": amp_wm_pct,
                 "Q_medio_min": min(valores_q),
                 "Q_medio_max": max(valores_q),
                 "Q_medio_amplitude": amp_q,
@@ -508,128 +552,26 @@ class EstudoParametrico:
 
         return sensibilidade
 
-    def _gerar_graficos(self, sensibilidade):
+    def _gerar_graficos(self):
         arquivos_gerados = []
-        if not self.gerar_graficos or self.estrategia != "univariado":
+        if not self.gerar_graficos:
             return arquivos_gerados
 
         try:
-            import matplotlib
+            import imprime
 
-            matplotlib.use("Agg")
-            import matplotlib.pyplot as plt
+            arquivos_gerados = imprime.gerar_graficos_de_csv(
+                caminho_csv=self.caminho_csv,
+                diretorio_saida=self.diretorio_saida,
+                mostrar=False,
+            )
         except Exception as erro:
             print(
-                "\nAviso: matplotlib indisponivel neste ambiente ({}). "
-                "Os dados foram salvos em CSV/JSON para plotagem externa.".format(erro)
+                "\nAviso: nao foi possivel gerar graficos automaticamente ({}). "
+                "Execute 'python imprime.py {}' externamente.".format(
+                    erro, self.caminho_csv
+                )
             )
-            return arquivos_gerados
-
-        _garantir_diretorio(self.diretorio_saida)
-
-        for nome in NOMES_PARAMETROS:
-            pontos = sorted(
-                [
-                    r
-                    for r in self.registros
-                    if r["parametro_variado"] == nome and r["status"] == "ok"
-                ],
-                key=lambda r: float(r[nome]),
-            )
-            if len(pontos) < 2:
-                continue
-
-            xs = [r[nome] for r in pontos]
-            qs = [r["Q_medio"] for r in pontos]
-            ms = [r["massa_solido"] for r in pontos]
-            tqs = [r["T_media_quente"] for r in pontos]
-            tfs = [r["T_media_frio"] for r in pontos]
-
-            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
-
-            cor_q = "#1f77b4"
-            cor_m = "#d62728"
-            l1 = ax1.plot(xs, qs, marker="o", color=cor_q, label="Q_medio (W)")
-            ax1.set_xlabel(nome)
-            ax1.set_ylabel("Taxa de calor Q_medio (W)", color=cor_q)
-            ax1.tick_params(axis="y", labelcolor=cor_q)
-            ax1.grid(True, linestyle="--", alpha=0.4)
-
-            ax1_dir = ax1.twinx()
-            l2 = ax1_dir.plot(
-                xs, ms, marker="s", linestyle="--", color=cor_m, label="Massa solido (kg)"
-            )
-            ax1_dir.set_ylabel("Massa do solido (kg)", color=cor_m)
-            ax1_dir.tick_params(axis="y", labelcolor=cor_m)
-
-            linhas = l1 + l2
-            rotulos = [l.get_label() for l in linhas]
-            ax1.legend(linhas, rotulos, loc="best")
-            ax1.set_title("Calor e Massa vs {}".format(nome))
-
-            ax2.plot(xs, tqs, marker="o", color="#d95f02", label="T_media_quente")
-            ax2.plot(xs, tfs, marker="^", color="#1b9e77", label="T_media_frio")
-            ax2.set_xlabel(nome)
-            ax2.set_ylabel("Temperatura media de saida")
-            ax2.grid(True, linestyle="--", alpha=0.4)
-            ax2.legend(loc="best")
-            ax2.set_title("Temperaturas de Saida vs {}".format(nome))
-
-            fig.tight_layout()
-            caminho_fig = os.path.join(
-                self.diretorio_saida, "sensibilidade_{}.png".format(nome)
-            )
-            fig.savefig(caminho_fig, dpi=150)
-            plt.close(fig)
-            arquivos_gerados.append(caminho_fig)
-
-        if sensibilidade:
-            nomes_ord = sorted(
-                sensibilidade.keys(),
-                key=lambda k: sensibilidade[k].get("Q_medio_amplitude_pct_base") or 0.0,
-                reverse=True,
-            )
-            amp_q_pct = [
-                sensibilidade[k].get("Q_medio_amplitude_pct_base") or 0.0
-                for k in nomes_ord
-            ]
-            amp_m_pct = [
-                sensibilidade[k].get("massa_solido_amplitude_pct_base") or 0.0
-                for k in nomes_ord
-            ]
-
-            posicoes = list(range(len(nomes_ord)))
-            largura_barra = 0.38
-            fig, ax = plt.subplots(figsize=(10, 5))
-            ax.bar(
-                [p - largura_barra / 2.0 for p in posicoes],
-                amp_q_pct,
-                width=largura_barra,
-                label="Amplitude Q_medio (% do base)",
-                color="#1f77b4",
-            )
-            ax.bar(
-                [p + largura_barra / 2.0 for p in posicoes],
-                amp_m_pct,
-                width=largura_barra,
-                label="Amplitude Massa Solido (% do base)",
-                color="#d62728",
-            )
-            ax.set_xticks(posicoes)
-            ax.set_xticklabels(nomes_ord, rotation=25, ha="right")
-            ax.set_ylabel("Variacao relativa (% do caso base)")
-            ax.set_title("Ranking de Sensibilidade dos Parametros Geometricos")
-            ax.grid(True, axis="y", linestyle="--", alpha=0.4)
-            ax.legend(loc="best")
-            fig.tight_layout()
-
-            caminho_ranking = os.path.join(
-                self.diretorio_saida, "sensibilidade_ranking.png"
-            )
-            fig.savefig(caminho_ranking, dpi=150)
-            plt.close(fig)
-            arquivos_gerados.append(caminho_ranking)
-
         return arquivos_gerados
 
     def _imprimir_resumo(self, sensibilidade, tempo_total):
@@ -652,29 +594,31 @@ class EstudoParametrico:
             print(
                 "\n{:<22} {:>14} {:>12} {:>14} {:>12}".format(
                     "Parametro",
+                    "Amp W/m",
+                    "Amp W/m (%)",
                     "Amp Q_medio",
                     "Amp Q (%)",
-                    "Amp Massa",
-                    "Amp m (%)",
                 )
             )
             print("-" * 78)
             nomes_ord = sorted(
                 sensibilidade.keys(),
-                key=lambda k: sensibilidade[k].get("Q_medio_amplitude_pct_base") or 0.0,
+                key=lambda k: sensibilidade[k].get("watts_por_metro_amplitude_pct_base")
+                or 0.0,
                 reverse=True,
             )
             for nome in nomes_ord:
                 info = sensibilidade[nome]
+                wm_amp = info.get("watts_por_metro_amplitude")
+                wm_pct = info.get("watts_por_metro_amplitude_pct_base")
                 q_pct = info.get("Q_medio_amplitude_pct_base")
-                m_pct = info.get("massa_solido_amplitude_pct_base")
                 print(
                     "{:<22} {:>14.2f} {:>11.2f}% {:>14.2f} {:>11.2f}%".format(
                         nome,
+                        wm_amp if wm_amp is not None else 0.0,
+                        wm_pct if wm_pct is not None else 0.0,
                         info["Q_medio_amplitude"],
                         q_pct if q_pct is not None else 0.0,
-                        info["massa_solido_amplitude"],
-                        m_pct if m_pct is not None else 0.0,
                     )
                 )
 
@@ -699,7 +643,9 @@ class EstudoParametrico:
         print("=" * 78)
 
         self.registros = []
-        for indice, (parametro_variado, valor_variado, parametros) in enumerate(casos, 1):
+        for indice, (parametro_variado, valor_variado, parametros) in enumerate(
+            casos, 1
+        ):
             registro = self._avaliar_caso(
                 indice, total_casos, parametro_variado, valor_variado, parametros
             )
@@ -708,17 +654,40 @@ class EstudoParametrico:
 
         tempo_total = time.time() - inicio_total
         sensibilidade = self._calcular_sensibilidade()
-        graficos = self._gerar_graficos(sensibilidade)
+        graficos = self._gerar_graficos()
+
+        q_base = self.resultado_base.get("Q_medio") if self.resultado_base else None
+        comp_base = self.parametros_base.get("comprimento")
+        wm_base = (
+            float(q_base) / float(comp_base)
+            if _eh_numero_finito(q_base)
+            and _eh_numero_finito(comp_base)
+            and float(comp_base) > 0.0
+            else None
+        )
 
         resumo = {
             "data_execucao": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "estrategia": self.estrategia,
             "parametros_base": self.parametros_base,
             "resultado_base": {
-                "Q_medio": self.resultado_base.get("Q_medio") if self.resultado_base else None,
-                "massa_solido": self.resultado_base.get("massa_solido") if self.resultado_base else None,
-                "T_media_quente": self.resultado_base.get("T_media_quente") if self.resultado_base else None,
-                "T_media_frio": self.resultado_base.get("T_media_frio") if self.resultado_base else None,
+                "watts/metro": wm_base,
+                "Q_medio": q_base,
+                "massa_solido": (
+                    self.resultado_base.get("massa_solido")
+                    if self.resultado_base
+                    else None
+                ),
+                "T_media_quente": (
+                    self.resultado_base.get("T_media_quente")
+                    if self.resultado_base
+                    else None
+                ),
+                "T_media_frio": (
+                    self.resultado_base.get("T_media_frio")
+                    if self.resultado_base
+                    else None
+                ),
             },
             "total_casos": total_casos,
             "simulacoes_executadas": self._contador_simulacoes,

@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 from __future__ import division
 
 import csv
@@ -12,7 +11,6 @@ import time
 
 from constantes import CONSTANTES
 from entrada_parametros import EntradaParametros
-
 
 NOMES_VARIAVEIS = (
     "largura",
@@ -39,6 +37,7 @@ COLUNAS_HISTORICO_CSV = (
     "viavel",
     "valor_objetivo",
     "melhor_objetivo_ate_agora",
+    "Q_por_comprimento",
     "Q_medio",
     "Q_quente",
     "Q_frio",
@@ -64,7 +63,7 @@ def _garantir_diretorio(caminho):
 
 def _abrir_csv_escrita(caminho):
     if sys.version_info[0] >= 3:
-        return open(caminho, "w", newline="")
+        return open(caminho, "w", newline="", encoding="utf-8")
     return open(caminho, "wb")
 
 
@@ -104,20 +103,10 @@ class OtimizadorTrocadorCalor:
         self.semente_aleatoria = int(self.configuracao.get("semente_aleatoria", 42))
         self.rng = random.Random(self.semente_aleatoria)
 
-        pesos_brutos = self.configuracao.get("pesos_objetivo", {})
-        w_q_bruto = float(pesos_brutos.get("transferencia_calor", 0.6))
-        w_m_bruto = float(pesos_brutos.get("massa_solido", 0.3))
-        soma_pesos = w_q_bruto + w_m_bruto
-        if soma_pesos <= 0.0:
-            raise ValueError("A soma dos pesos da funcao objetivo deve ser positiva.")
-
-        self.pesos_brutos = {
-            "transferencia_calor": w_q_bruto,
-            "massa_solido": w_m_bruto,
-        }
-        self.peso_calor = w_q_bruto / soma_pesos
-        self.peso_massa = w_m_bruto / soma_pesos
-        self._pesos_foram_normalizados = abs(soma_pesos - 1.0) > 1e-9
+        objetivo_cfg = dict(self.configuracao.get("objetivo", {}))
+        self.metrica_objetivo = objetivo_cfg.get("metrica", "Q_por_comprimento")
+        self.unidade_objetivo = objetivo_cfg.get("unidade", "W/m")
+        self.sentido_objetivo = objetivo_cfg.get("sentido", "maximizar")
 
         base_origem = (
             CONSTANTES["PARAMETROS_PADRAO"]
@@ -140,8 +129,8 @@ class OtimizadorTrocadorCalor:
             self.diretorio_saida, "otimizacao_resumo.json"
         )
 
+        self.q_por_comprimento_referencia = None
         self.q_referencia = None
-        self.massa_referencia = None
         self.registro_inicial = None
         self.melhor_registro = None
         self.historico = []
@@ -175,9 +164,11 @@ class OtimizadorTrocadorCalor:
 
     def _chave_candidato(self, candidato):
         return tuple(
-            int(candidato[nome])
-            if self._eh_inteira(nome)
-            else round(float(candidato[nome]), 5)
+            (
+                int(candidato[nome])
+                if self._eh_inteira(nome)
+                else round(float(candidato[nome]), 5)
+            )
             for nome in NOMES_VARIAVEIS
         )
 
@@ -185,7 +176,10 @@ class OtimizadorTrocadorCalor:
         for nome in NOMES_VARIAVEIS:
             limites = self.variaveis_config[nome]
             valor = candidato[nome]
-            if valor < limites["min"] - self.tol_restricoes or valor > limites["max"] + self.tol_restricoes:
+            if (
+                valor < limites["min"] - self.tol_restricoes
+                or valor > limites["max"] + self.tol_restricoes
+            ):
                 return (
                     False,
                     "Variavel '{}' fora dos limites [{}, {}].".format(
@@ -238,49 +232,116 @@ class OtimizadorTrocadorCalor:
 
         gap_min = float(CONSTANTES["GAP_MINIMO"])
         margem_seguranca = max(1e-4, self.tol_restricoes)
-        nx = reparado["furos_na_linha"]
-        ny = reparado["furos_na_coluna"]
 
-        d_max_x = (reparado["largura"] - gap_min * (nx + 1)) / float(nx) - margem_seguranca
-        d_max_y = (reparado["altura"] - gap_min * (ny + 1)) / float(ny) - margem_seguranca
-        d_max_permitido = min(d_max_x, d_max_y)
-
-        if d_max_permitido > 0.0:
+        def _ajustar_diametros(cand):
+            nx = cand["furos_na_linha"]
+            ny = cand["furos_na_coluna"]
+            d_max_x = (cand["largura"] - gap_min * (nx + 1)) / float(
+                nx
+            ) - margem_seguranca
+            d_max_y = (cand["altura"] - gap_min * (ny + 1)) / float(
+                ny
+            ) - margem_seguranca
+            d_max_permitido = min(d_max_x, d_max_y)
             for nome_d in ("diametro_tubo_frio", "diametro_tubo_quente"):
                 d_min_var = float(self.variaveis_config[nome_d]["min"])
-                if reparado[nome_d] > d_max_permitido and d_max_permitido >= d_min_var:
-                    reparado[nome_d] = round(d_max_permitido, 6)
+                d_alvo = max(d_min_var, d_max_permitido)
+                if cand[nome_d] > d_alvo:
+                    cand[nome_d] = round(d_alvo, 6)
 
+        # Passo 1: tentar acomodar reduzindo os diametros ate o limite inferior
+        _ajustar_diametros(reparado)
+        reparado = self._normalizar_candidato(reparado)
         valido, _, _ = self._validar_candidato(reparado)
         if valido:
             return reparado
 
+        # Passo 2: expandir largura e altura ate o maximo permitido e reajustar diametros
+        nx = reparado["furos_na_linha"]
+        ny = reparado["furos_na_coluna"]
         d_max_atual = max(
             reparado["diametro_tubo_frio"], reparado["diametro_tubo_quente"]
         )
         largura_min_nec = nx * d_max_atual + gap_min * (nx + 1) + margem_seguranca
         altura_min_nec = ny * d_max_atual + gap_min * (ny + 1) + margem_seguranca
 
-        if largura_min_nec <= float(self.variaveis_config["largura"]["max"]):
-            reparado["largura"] = round(max(reparado["largura"], largura_min_nec), 6)
-        if altura_min_nec <= float(self.variaveis_config["altura"]["max"]):
-            reparado["altura"] = round(max(reparado["altura"], altura_min_nec), 6)
+        reparado["largura"] = round(
+            min(
+                float(self.variaveis_config["largura"]["max"]),
+                max(reparado["largura"], largura_min_nec),
+            ),
+            6,
+        )
+        reparado["altura"] = round(
+            min(
+                float(self.variaveis_config["altura"]["max"]),
+                max(reparado["altura"], altura_min_nec),
+            ),
+            6,
+        )
+        _ajustar_diametros(reparado)
+        reparado = self._normalizar_candidato(reparado)
+        valido, _, _ = self._validar_candidato(reparado)
+        if valido:
+            return reparado
+
+        # Passo 3: se ainda nao couber, reduzir a quantidade de tubos preservando nx * ny >= 2
+        min_nx = int(self.variaveis_config["furos_na_linha"]["min"])
+        min_ny = int(self.variaveis_config["furos_na_coluna"]["min"])
+        while reparado["furos_na_linha"] * reparado["furos_na_coluna"] > 2:
+            nx = reparado["furos_na_linha"]
+            ny = reparado["furos_na_coluna"]
+            d_min_req = max(
+                float(self.variaveis_config["diametro_tubo_frio"]["min"]),
+                float(self.variaveis_config["diametro_tubo_quente"]["min"]),
+            )
+            falha_x = (
+                nx * d_min_req + gap_min * (nx + 1) + margem_seguranca
+                > reparado["largura"]
+            )
+            falha_y = (
+                ny * d_min_req + gap_min * (ny + 1) + margem_seguranca
+                > reparado["altura"]
+            )
+
+            reduziu = False
+            if falha_x and nx > min_nx and (nx - 1) * ny >= 2:
+                reparado["furos_na_linha"] = nx - 1
+                reduziu = True
+            if falha_y and ny > min_ny and reparado["furos_na_linha"] * (ny - 1) >= 2:
+                reparado["furos_na_coluna"] = ny - 1
+                reduziu = True
+            if not reduziu:
+                if nx >= ny and nx > min_nx and (nx - 1) * ny >= 2:
+                    reparado["furos_na_linha"] = nx - 1
+                elif ny > min_ny and nx * (ny - 1) >= 2:
+                    reparado["furos_na_coluna"] = ny - 1
+                else:
+                    break
+
+            _ajustar_diametros(reparado)
+            reparado = self._normalizar_candidato(reparado)
+            valido, _, _ = self._validar_candidato(reparado)
+            if valido:
+                return reparado
 
         return self._normalizar_candidato(reparado)
 
-    def _calcular_objetivo(self, resultados):
+    def _calcular_objetivo(self, resultados, comprimento):
         q_medio = resultados.get("Q_medio")
         q_quente = resultados.get("Q_quente")
         q_frio = resultados.get("Q_frio")
-        massa_solido = resultados.get("massa_solido")
 
         if (
             not _eh_numero_finito(q_medio)
             or not _eh_numero_finito(q_quente)
             or not _eh_numero_finito(q_frio)
-            or not _eh_numero_finito(massa_solido)
+            or not _eh_numero_finito(comprimento)
         ):
-            return None, "Metricas termicas ou de massa invalidas (NaN/None)."
+            return None, "Metricas termicas ou comprimento invalidos (NaN/None)."
+
+        if comprimento <= 0.0:
+            return None, "Comprimento nao positivo (Z={:.4g}).".format(comprimento)
 
         if q_medio <= 0.0 or q_quente <= 0.0 or q_frio <= 0.0:
             return (
@@ -290,13 +351,8 @@ class OtimizadorTrocadorCalor:
                 ),
             )
 
-        if massa_solido <= 0.0:
-            return None, "Massa do solido nao positiva."
-
-        termo_calor = self.q_referencia / float(q_medio)
-        termo_massa = float(massa_solido) / self.massa_referencia
-        valor_j = self.peso_calor * termo_calor + self.peso_massa * termo_massa
-        return valor_j, ""
+        q_por_comprimento = float(q_medio) / float(comprimento)
+        return q_por_comprimento, ""
 
     def _avaliar(
         self,
@@ -347,11 +403,15 @@ class OtimizadorTrocadorCalor:
         )
         nome_job = nome_job_custom or "JobOpt_{}".format(sufixo)
 
+        rotulo_eval = (
+            "Final ODB"
+            if ignorar_cache
+            else "Eval {}/{}".format(num_eval, self.max_avaliacoes)
+        )
         print(
-            "\n[Otimizacao | Eval {}/{} | Iter {} | {}] "
+            "\n[Otimizacao | {} | Iter {} | {}] "
             "L={:.3f}, H={:.3f}, Z={:.3f}, grade={}x{}, df={:.3f}, dq={:.3f}".format(
-                num_eval,
-                self.max_avaliacoes,
+                rotulo_eval,
                 iteracao,
                 fase,
                 candidato["largura"],
@@ -376,6 +436,7 @@ class OtimizadorTrocadorCalor:
                 if self.melhor_registro is not None
                 else None
             ),
+            "Q_por_comprimento": None,
             "Q_medio": None,
             "Q_quente": None,
             "Q_frio": None,
@@ -438,10 +499,18 @@ class OtimizadorTrocadorCalor:
 
             if (
                 _eh_numero_finito(registro["Q_medio"])
+                and _eh_numero_finito(candidato["comprimento"])
+                and candidato["comprimento"] > 0.0
+            ):
+                registro["Q_por_comprimento"] = float(registro["Q_medio"]) / float(
+                    candidato["comprimento"]
+                )
+            if (
+                _eh_numero_finito(registro["Q_medio"])
                 and _eh_numero_finito(registro["massa_solido"])
                 and registro["massa_solido"] > 0.0
             ):
-                registro["Q_por_massa"] = registro["Q_medio"] / float(
+                registro["Q_por_massa"] = float(registro["Q_medio"]) / float(
                     registro["massa_solido"]
                 )
             if (
@@ -449,47 +518,40 @@ class OtimizadorTrocadorCalor:
                 and _eh_numero_finito(registro["volume_total"])
                 and registro["volume_total"] > 0.0
             ):
-                registro["Q_por_volume"] = registro["Q_medio"] / float(
+                registro["Q_por_volume"] = float(registro["Q_medio"]) / float(
                     registro["volume_total"]
                 )
 
-            if self.q_referencia is None:
-                if (
-                    not _eh_numero_finito(registro["Q_medio"])
-                    or registro["Q_medio"] <= 0.0
-                    or not _eh_numero_finito(registro["massa_solido"])
-                    or registro["massa_solido"] <= 0.0
-                ):
-                    raise RuntimeError(
-                        "Modelo inicial gerou Q_medio ou massa_solido invalido."
-                    )
-                self.q_referencia = float(registro["Q_medio"])
-                self.massa_referencia = float(registro["massa_solido"])
-
-            valor_j, erro_obj = self._calcular_objetivo(res)
-            if valor_j is None:
+            valor_obj, erro_obj = self._calcular_objetivo(
+                res, candidato["comprimento"]
+            )
+            if valor_obj is None:
                 registro["viavel"] = False
                 registro["observacao"] = erro_obj
                 print("  -> INVIAVEL ({:.1f}s): {}".format(duracao, erro_obj))
             else:
+                if self.q_por_comprimento_referencia is None:
+                    self.q_por_comprimento_referencia = float(valor_obj)
+                    self.q_referencia = float(registro["Q_medio"])
+
                 registro["viavel"] = True
-                registro["valor_objetivo"] = valor_j
+                registro["valor_objetivo"] = valor_obj
                 if (
                     self.melhor_registro is None
-                    or valor_j < self.melhor_registro["valor_objetivo"]
+                    or valor_obj > self.melhor_registro["valor_objetivo"]
                 ):
                     self.melhor_registro = dict(registro)
                 registro["melhor_objetivo_ate_agora"] = self.melhor_registro[
                     "valor_objetivo"
                 ]
                 print(
-                    "  -> OK ({:.1f}s) | J={:.5f} (melhor={:.5f}) | "
-                    "Q={:.2f} W | m={:.2f} kg".format(
+                    "  -> OK ({:.1f}s) | Q/Z={:.2f} W/m (melhor={:.2f} W/m) | "
+                    "Q={:.2f} W | Z={:.3f} m".format(
                         duracao,
-                        valor_j,
+                        valor_obj,
                         self.melhor_registro["valor_objetivo"],
                         registro["Q_medio"],
-                        registro["massa_solido"],
+                        candidato["comprimento"],
                     )
                 )
         except Exception as erro:
@@ -524,9 +586,24 @@ class OtimizadorTrocadorCalor:
         amostras = []
         chaves_vistas = set([self._chave_candidato(self.parametros_iniciais)])
         for indice in range(quantidade):
-            candidato = dict(
-                (nome, colunas[nome][indice]) for nome in NOMES_VARIAVEIS
-            )
+            candidato = dict((nome, colunas[nome][indice]) for nome in NOMES_VARIAVEIS)
+            reparado = self._reparar_candidato(candidato)
+            valido, _, _ = self._validar_candidato(reparado)
+            chave = self._chave_candidato(reparado)
+            if valido and chave not in chaves_vistas:
+                chaves_vistas.add(chave)
+                amostras.append(reparado)
+
+        tentativas_extra = 0
+        max_tentativas_extra = quantidade * 5
+        while len(amostras) < quantidade and tentativas_extra < max_tentativas_extra:
+            tentativas_extra += 1
+            candidato = {}
+            for nome in NOMES_VARIAVEIS:
+                limites = self.variaveis_config[nome]
+                val_min = float(limites["min"])
+                val_max = float(limites["max"])
+                candidato[nome] = val_min + self.rng.random() * (val_max - val_min)
             reparado = self._reparar_candidato(candidato)
             valido, _, _ = self._validar_candidato(reparado)
             chave = self._chave_candidato(reparado)
@@ -550,8 +627,8 @@ class OtimizadorTrocadorCalor:
             return False
         if registro_atual is None or not registro_atual.get("viavel"):
             return True
-        return registro_novo["valor_objetivo"] < (
-            registro_atual["valor_objetivo"] - 1e-12
+        return registro_novo["valor_objetivo"] > (
+            registro_atual["valor_objetivo"] + 1e-12
         )
 
     def _salvar_historico_csv(self):
@@ -567,13 +644,14 @@ class OtimizadorTrocadorCalor:
 
     def _construir_comparacao(self, inicial, otimizado):
         metricas = (
-            ("valor_objetivo", "Funcao objetivo J (menor = melhor)"),
+            ("valor_objetivo", "Funcao objetivo Q/Z (W/m) [maior = melhor]"),
+            ("Q_por_comprimento", "Transferencia de calor por metro Q/Z (W/m)"),
             ("Q_medio", "Taxa media de calor Q_medio (W)"),
             ("Q_quente", "Taxa de calor tubos quentes Q_quente (W)"),
             ("Q_frio", "Taxa de calor tubos frios Q_frio (W)"),
             ("T_media_quente", "Temperatura media saida quente"),
             ("T_media_frio", "Temperatura media saida frio"),
-            ("massa_solido", "Massa do solido (kg)"),
+            ("massa_solido", "Massa do solido (kg) [monitorada]"),
             ("volume_solido", "Volume do solido (m3)"),
             ("fracao_solido", "Fracao volumetrica de solido"),
             ("Q_por_massa", "Calor especifico por massa Q/m (W/kg)"),
@@ -650,7 +728,10 @@ class OtimizadorTrocadorCalor:
         try:
             import matplotlib
 
-            matplotlib.use("Agg")
+            try:
+                matplotlib.use("Agg")
+            except Exception:
+                pass
             import matplotlib.pyplot as plt
         except Exception as erro:
             print(
@@ -666,126 +747,178 @@ class OtimizadorTrocadorCalor:
         if not viaveis:
             return arquivos_gerados
 
-        # 1. Convergencia da funcao objetivo
-        evals = [r["avaliacao"] for r in viaveis]
-        js = [r["valor_objetivo"] for r in viaveis]
-        melhor_j = [r["melhor_objetivo_ate_agora"] for r in viaveis]
+        try:
+            # 1. Convergencia da funcao objetivo (Q/Z em W/m)
+            evals = [r["avaliacao"] for r in viaveis]
+            objs = [r["valor_objetivo"] for r in viaveis]
+            melhor_obj = [r["melhor_objetivo_ate_agora"] for r in viaveis]
 
-        fig, ax = plt.subplots(figsize=(9, 4.8))
-        ax.scatter(evals, js, color="#6baed6", s=28, alpha=0.8, label="Avaliacoes viaveis")
-        ax.step(evals, melhor_j, where="post", color="#08519c", linewidth=2.2, label="Melhor J ate a avaliacao")
-        ax.axhline(1.0, color="#636363", linestyle="--", linewidth=1.0, label="Modelo inicial (J = 1.0)")
-        ax.set_xlabel("Numero da avaliacao")
-        ax.set_ylabel("Funcao objetivo J (menor = melhor)")
-        ax.set_title("Convergencia da Otimizacao")
-        ax.grid(True, linestyle="--", alpha=0.4)
-        ax.legend(loc="best")
-        fig.tight_layout()
-        caminho_conv = os.path.join(self.diretorio_saida, "otimizacao_convergencia.png")
-        fig.savefig(caminho_conv, dpi=150)
-        plt.close(fig)
-        arquivos_gerados.append(caminho_conv)
-
-        # 2. Evolucao Q_medio vs massa_solido (espaco de objetivos)
-        qs = [r["Q_medio"] for r in viaveis]
-        ms = [r["massa_solido"] for r in viaveis]
-
-        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.8))
-        ax1.plot(evals, qs, marker="o", markersize=4, color="#1f77b4", label="Q_medio (W)")
-        ax1.set_xlabel("Numero da avaliacao")
-        ax1.set_ylabel("Taxa de calor Q_medio (W)", color="#1f77b4")
-        ax1.tick_params(axis="y", labelcolor="#1f77b4")
-        ax1.grid(True, linestyle="--", alpha=0.4)
-
-        ax1_dir = ax1.twinx()
-        ax1_dir.plot(
-            evals, ms, marker="s", markersize=4, linestyle="--", color="#d62728", label="Massa solido (kg)"
-        )
-        ax1_dir.set_ylabel("Massa do solido (kg)", color="#d62728")
-        ax1_dir.tick_params(axis="y", labelcolor="#d62728")
-        ax1.set_title("Evolucao de Q_medio e Massa do Solido")
-
-        scatter = ax2.scatter(ms, qs, c=evals, cmap="viridis", s=38, alpha=0.85)
-        ax2.scatter(
-            [self.registro_inicial["massa_solido"]],
-            [self.registro_inicial["Q_medio"]],
-            color="#d62728",
-            marker="X",
-            s=110,
-            zorder=5,
-            label="Modelo inicial",
-        )
-        ax2.scatter(
-            [self.melhor_registro["massa_solido"]],
-            [self.melhor_registro["Q_medio"]],
-            color="#2ca02c",
-            marker="*",
-            s=150,
-            zorder=6,
-            label="Modelo otimizado",
-        )
-        ax2.set_xlabel("Massa do solido (kg) [minimizar]")
-        ax2.set_ylabel("Taxa de calor Q_medio (W) [maximizar]")
-        ax2.set_title("Compromisso Calor vs Massa")
-        ax2.grid(True, linestyle="--", alpha=0.4)
-        ax2.legend(loc="best")
-        fig.colorbar(scatter, ax=ax2, label="Avaliacao")
-        fig.tight_layout()
-        caminho_obj = os.path.join(self.diretorio_saida, "otimizacao_objetivos.png")
-        fig.savefig(caminho_obj, dpi=150)
-        plt.close(fig)
-        arquivos_gerados.append(caminho_obj)
-
-        # 3. Comparacao normalizada Inicial vs Otimizado
-        chaves_barra = (
-            ("Q_medio", "Q_medio"),
-            ("massa_solido", "Massa solido"),
-            ("Q_por_massa", "Q / Massa"),
-            ("valor_objetivo", "Funcao J"),
-        )
-        rotulos = []
-        valores_norm_ini = []
-        valores_norm_opt = []
-        mapa_comp = dict((item["chave"], item) for item in comparacao)
-        for chave, rotulo in chaves_barra:
-            item = mapa_comp.get(chave)
-            if item and _eh_numero_finito(item["inicial"]) and abs(item["inicial"]) > 1e-12:
-                rotulos.append(rotulo)
-                valores_norm_ini.append(1.0)
-                valores_norm_opt.append(float(item["otimizado"]) / float(item["inicial"]))
-
-        if rotulos:
-            posicoes = list(range(len(rotulos)))
-            largura_barra = 0.35
-            fig, ax = plt.subplots(figsize=(8.5, 4.5))
-            ax.bar(
-                [p - largura_barra / 2.0 for p in posicoes],
-                valores_norm_ini,
-                width=largura_barra,
-                color="#9ecae1",
-                label="Modelo inicial (= 1.0)",
+            fig, ax = plt.subplots(figsize=(9, 4.8))
+            ax.scatter(
+                evals,
+                objs,
+                color="#6baed6",
+                s=28,
+                alpha=0.8,
+                label="Avaliacoes viaveis",
             )
-            ax.bar(
-                [p + largura_barra / 2.0 for p in posicoes],
-                valores_norm_opt,
-                width=largura_barra,
+            ax.step(
+                evals,
+                melhor_obj,
+                where="post",
                 color="#08519c",
-                label="Modelo otimizado (relativo)",
+                linewidth=2.2,
+                label="Melhor Q/Z ate a avaliacao",
             )
-            ax.axhline(1.0, color="#636363", linestyle="--", linewidth=0.9)
-            ax.set_xticks(posicoes)
-            ax.set_xticklabels(rotulos)
-            ax.set_ylabel("Razao Otimizado / Inicial")
-            ax.set_title("Comparacao Relativa: Modelo Inicial vs Otimizado")
-            ax.grid(True, axis="y", linestyle="--", alpha=0.4)
+            ax.axhline(
+                self.registro_inicial["valor_objetivo"],
+                color="#636363",
+                linestyle="--",
+                linewidth=1.0,
+                label="Modelo inicial ({:.2f} W/m)".format(
+                    self.registro_inicial["valor_objetivo"]
+                ),
+            )
+            ax.set_xlabel("Numero da avaliacao")
+            ax.set_ylabel("Transferencia de calor por metro Q/Z (W/m)")
+            ax.set_title("Convergencia da Otimizacao (Maximizar Q/Z)")
+            ax.grid(True, linestyle="--", alpha=0.4)
             ax.legend(loc="best")
             fig.tight_layout()
-            caminho_comp = os.path.join(
-                self.diretorio_saida, "otimizacao_comparacao.png"
+            caminho_conv = os.path.join(
+                self.diretorio_saida, "otimizacao_convergencia.png"
             )
-            fig.savefig(caminho_comp, dpi=150)
+            fig.savefig(caminho_conv, dpi=150)
             plt.close(fig)
-            arquivos_gerados.append(caminho_comp)
+            arquivos_gerados.append(caminho_conv)
+
+            # 2. Evolucao Q/Z vs Q_medio e Q/Z vs Comprimento Z
+            qs = [r["Q_medio"] for r in viaveis]
+            comprimentos = [r["comprimento"] for r in viaveis]
+
+            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.8))
+            ax1.plot(
+                evals,
+                objs,
+                marker="o",
+                markersize=4,
+                color="#1f77b4",
+                label="Q/Z (W/m)",
+            )
+            ax1.set_xlabel("Numero da avaliacao")
+            ax1.set_ylabel("Taxa de calor por metro Q/Z (W/m)", color="#1f77b4")
+            ax1.tick_params(axis="y", labelcolor="#1f77b4")
+            ax1.grid(True, linestyle="--", alpha=0.4)
+
+            ax1_dir = ax1.twinx()
+            ax1_dir.plot(
+                evals,
+                qs,
+                marker="s",
+                markersize=4,
+                linestyle="--",
+                color="#d62728",
+                label="Q_medio (W)",
+            )
+            ax1_dir.set_ylabel("Taxa de calor total Q_medio (W)", color="#d62728")
+            ax1_dir.tick_params(axis="y", labelcolor="#d62728")
+            ax1.set_title("Evolucao de Q/Z (W/m) e Q_medio (W)")
+
+            scatter = ax2.scatter(
+                comprimentos, objs, c=evals, cmap="viridis", s=38, alpha=0.85
+            )
+            ax2.scatter(
+                [self.registro_inicial["comprimento"]],
+                [self.registro_inicial["valor_objetivo"]],
+                color="#d62728",
+                marker="X",
+                s=110,
+                zorder=5,
+                label="Modelo inicial",
+            )
+            ax2.scatter(
+                [self.melhor_registro["comprimento"]],
+                [self.melhor_registro["valor_objetivo"]],
+                color="#2ca02c",
+                marker="*",
+                s=150,
+                zorder=6,
+                label="Modelo otimizado",
+            )
+            ax2.set_xlabel("Comprimento do bloco Z (m)")
+            ax2.set_ylabel("Taxa de calor por metro Q/Z (W/m) [maximizar]")
+            ax2.set_title("Desempenho Termico por Metro vs Comprimento")
+            ax2.grid(True, linestyle="--", alpha=0.4)
+            ax2.legend(loc="best")
+            fig.colorbar(scatter, ax=ax2, label="Avaliacao")
+            fig.tight_layout()
+            caminho_obj = os.path.join(self.diretorio_saida, "otimizacao_objetivos.png")
+            fig.savefig(caminho_obj, dpi=150)
+            plt.close(fig)
+            arquivos_gerados.append(caminho_obj)
+
+            # 3. Comparacao normalizada Inicial vs Otimizado
+            chaves_barra = (
+                ("Q_por_comprimento", "Q / Z (W/m)"),
+                ("Q_medio", "Q_medio (W)"),
+                ("Q_por_massa", "Q / Massa"),
+                ("Q_por_volume", "Q / Volume"),
+            )
+            rotulos = []
+            valores_norm_ini = []
+            valores_norm_opt = []
+            mapa_comp = dict((item["chave"], item) for item in comparacao)
+            for chave, rotulo in chaves_barra:
+                item = mapa_comp.get(chave)
+                if (
+                    item
+                    and _eh_numero_finito(item["inicial"])
+                    and _eh_numero_finito(item["otimizado"])
+                    and abs(item["inicial"]) > 1e-12
+                ):
+                    rotulos.append(rotulo)
+                    valores_norm_ini.append(1.0)
+                    valores_norm_opt.append(
+                        float(item["otimizado"]) / float(item["inicial"])
+                    )
+
+            if rotulos:
+                posicoes = list(range(len(rotulos)))
+                largura_barra = 0.35
+                fig, ax = plt.subplots(figsize=(8.5, 4.5))
+                ax.bar(
+                    [p - largura_barra / 2.0 for p in posicoes],
+                    valores_norm_ini,
+                    width=largura_barra,
+                    color="#9ecae1",
+                    label="Modelo inicial (= 1.0)",
+                )
+                ax.bar(
+                    [p + largura_barra / 2.0 for p in posicoes],
+                    valores_norm_opt,
+                    width=largura_barra,
+                    color="#08519c",
+                    label="Modelo otimizado (relativo)",
+                )
+                ax.axhline(1.0, color="#636363", linestyle="--", linewidth=0.9)
+                ax.set_xticks(posicoes)
+                ax.set_xticklabels(rotulos)
+                ax.set_ylabel("Razao Otimizado / Inicial")
+                ax.set_title("Comparacao Relativa: Modelo Inicial vs Otimizado")
+                ax.grid(True, axis="y", linestyle="--", alpha=0.4)
+                ax.legend(loc="best")
+                fig.tight_layout()
+                caminho_comp = os.path.join(
+                    self.diretorio_saida, "otimizacao_comparacao.png"
+                )
+                fig.savefig(caminho_comp, dpi=150)
+                plt.close(fig)
+                arquivos_gerados.append(caminho_comp)
+        except Exception as erro:
+            print(
+                "\nAviso: erro ao gerar graficos ({}). "
+                "CSV e JSON continuarao sendo salvos normalmente.".format(erro)
+            )
 
         return arquivos_gerados
 
@@ -795,12 +928,11 @@ class OtimizadorTrocadorCalor:
         print("=" * 86)
         print("Motivo de parada: {}".format(motivo_parada))
         print(
-            "Avaliacoes realizadas: {}/{} | Pesos normalizados: w_Q={:.4f}, w_m={:.4f} | "
+            "Avaliacoes realizadas: {}/{} | Objetivo: maximizar Q/Z ({}) | "
             "Tempo total: {:.1f}s".format(
                 self._total_avaliacoes,
                 self.max_avaliacoes,
-                self.peso_calor,
-                self.peso_massa,
+                self.unidade_objetivo,
                 tempo_total,
             )
         )
@@ -826,9 +958,17 @@ class OtimizadorTrocadorCalor:
             )
 
         print("\nArquivos salvos:")
-        print("  - Historico CSV:  {}".format(os.path.abspath(self.caminho_historico_csv)))
-        print("  - Comparacao CSV: {}".format(os.path.abspath(self.caminho_comparacao_csv)))
-        print("  - Resumo JSON:    {}".format(os.path.abspath(self.caminho_resumo_json)))
+        print(
+            "  - Historico CSV:  {}".format(os.path.abspath(self.caminho_historico_csv))
+        )
+        print(
+            "  - Comparacao CSV: {}".format(
+                os.path.abspath(self.caminho_comparacao_csv)
+            )
+        )
+        print(
+            "  - Resumo JSON:    {}".format(os.path.abspath(self.caminho_resumo_json))
+        )
         print("=" * 86)
 
     def executar(self):
@@ -839,18 +979,10 @@ class OtimizadorTrocadorCalor:
         print("INICIANDO OTIMIZACAO DO TROCADOR DE CALOR")
         print("=" * 86)
         print(
-            "Formulação: minimizar J(x) = w_Q * (Q_0 / Q_medio) + w_m * (m_solido / m_0)"
-        )
-        if self._pesos_foram_normalizados:
-            print(
-                "Aviso: pesos brutos ({:.3f}, {:.3f}) normalizados para "
-                "w_Q={:.4f} e w_m={:.4f}.".format(
-                    self.pesos_brutos["transferencia_calor"],
-                    self.pesos_brutos["massa_solido"],
-                    self.peso_calor,
-                    self.peso_massa,
-                )
+            "Formulacao: maximizar f(x) = Q_medio / comprimento ({})".format(
+                self.unidade_objetivo
             )
+        )
         print(
             "Limites: max_iteracoes={} | max_avaliacoes={} | semente={}".format(
                 self.max_iteracoes, self.max_avaliacoes, self.semente_aleatoria
@@ -907,6 +1039,7 @@ class OtimizadorTrocadorCalor:
                 )
 
         motivo_parada = "Limite maximo de iteracoes atingido."
+        convergiu = False
         iteracoes_estagnadas = 0
 
         for iteracao in range(1, self.max_iteracoes + 1):
@@ -937,7 +1070,9 @@ class OtimizadorTrocadorCalor:
                     if not valido:
                         tentativa = self._reparar_candidato(tentativa)
 
-                    if self._chave_candidato(tentativa) == self._chave_candidato(ponto_atual):
+                    if self._chave_candidato(tentativa) == self._chave_candidato(
+                        ponto_atual
+                    ):
                         continue
 
                     reg_tentativa = self._avaliar(
@@ -949,41 +1084,66 @@ class OtimizadorTrocadorCalor:
                         houve_melhoria = True
                         break
 
-            # Passo de padrao (aceleracao na direcao de melhoria)
+            # Passo de extrapolacao (Pattern Move de Hooke-Jeeves)
             if houve_melhoria and self._total_avaliacoes < self.max_avaliacoes:
-                ponto_padrao = {}
+                extrapolado = {}
                 for nome in NOMES_VARIAVEIS:
-                    delta = ponto_atual[nome] - ponto_base_iter[nome]
-                    ponto_padrao[nome] = ponto_atual[nome] + delta
-                ponto_padrao = self._reparar_candidato(ponto_padrao)
-
-                if self._chave_candidato(ponto_padrao) != self._chave_candidato(ponto_atual):
-                    reg_padrao = self._avaliar(
-                        ponto_padrao, iteracao=iteracao, fase="passo_padrao"
+                    extrapolado[nome] = ponto_atual[nome] + (
+                        ponto_atual[nome] - ponto_base_iter[nome]
                     )
-                    if self._eh_melhor(reg_padrao, registro_atual):
-                        ponto_atual = dict(reg_padrao["parametros"])
-                        registro_atual = dict(reg_padrao)
+                extrapolado = self._normalizar_candidato(extrapolado)
+                valido_ext, _, _ = self._validar_candidato(extrapolado)
+                if not valido_ext:
+                    extrapolado = self._reparar_candidato(extrapolado)
 
-            melhoria_j = (
-                registro_base_iter["valor_objetivo"] - registro_atual["valor_objetivo"]
-            )
-            passo_rel_max = self._passo_relativo_maximo(passos_continuos)
+                if self._chave_candidato(extrapolado) != self._chave_candidato(
+                    ponto_atual
+                ):
+                    reg_ext = self._avaliar(
+                        extrapolado, iteracao=iteracao, fase="passo_padrao"
+                    )
+                    if self._eh_melhor(reg_ext, registro_atual):
+                        ponto_atual = dict(reg_ext["parametros"])
+                        registro_atual = dict(reg_ext)
 
             if houve_melhoria:
-                if melhoria_j <= self.tol_objetivo:
+                melhoria_abs = (
+                    registro_atual["valor_objetivo"]
+                    - registro_base_iter["valor_objetivo"]
+                )
+                base_obj = abs(registro_base_iter["valor_objetivo"])
+                melhoria_rel = (
+                    melhoria_abs / base_obj if base_obj > 1e-12 else melhoria_abs
+                )
+                passo_rel_max = self._passo_relativo_maximo(passos_continuos)
+
+                if melhoria_rel <= self.tol_objetivo:
                     iteracoes_estagnadas += 1
                 else:
                     iteracoes_estagnadas = 0
 
-                if iteracoes_estagnadas >= 3 and passo_rel_max <= self.tol_variaveis:
-                    motivo_parada = (
-                        "Convergencia atingida: melhoria em J ({:.2e}) <= {:.2e}.".format(
-                            melhoria_j, self.tol_objetivo
+                if iteracoes_estagnadas >= 3:
+                    if passo_rel_max <= self.tol_variaveis:
+                        motivo_parada = (
+                            "Convergencia atingida: melhoria relativa em Q/Z "
+                            "({:.2e}) <= {:.2e}.".format(
+                                melhoria_rel, self.tol_objetivo
+                            )
+                        )
+                        convergiu = True
+                        break
+                    for nome in passos_continuos:
+                        passos_continuos[nome] *= 0.5
+                    iteracoes_estagnadas = 0
+                    passo_rel_max = self._passo_relativo_maximo(passos_continuos)
+                    print(
+                        "  [Iter {}] Melhoria estagnada (dRel={:.2e}); reduzindo passos "
+                        "continuos (passo relativo maximo = {:.5f}).".format(
+                            iteracao, melhoria_rel, passo_rel_max
                         )
                     )
-                    break
             else:
+                iteracoes_estagnadas = 0
                 for nome in passos_continuos:
                     passos_continuos[nome] *= 0.5
                 passo_rel_max = self._passo_relativo_maximo(passos_continuos)
@@ -997,9 +1157,10 @@ class OtimizadorTrocadorCalor:
                             passo_rel_max, self.tol_variaveis
                         )
                     )
+                    convergiu = True
                     break
 
-        if self._total_avaliacoes >= self.max_avaliacoes:
+        if not convergiu and self._total_avaliacoes >= self.max_avaliacoes:
             motivo_parada = "Limite maximo de avaliacoes ({}) atingido.".format(
                 self.max_avaliacoes
             )
@@ -1009,7 +1170,7 @@ class OtimizadorTrocadorCalor:
             self.melhor_registro["parametros"]
         ) != self._chave_candidato(self.registro_inicial["parametros"]):
             print("\n--- Gerando ODB preservado do modelo otimizado final ---")
-            self._avaliar(
+            reg_final_odb = self._avaliar(
                 self.melhor_registro["parametros"],
                 iteracao=self.melhor_registro["iteracao"],
                 fase="otimizado_final_odb",
@@ -1017,6 +1178,8 @@ class OtimizadorTrocadorCalor:
                 manter_odb=True,
                 ignorar_cache=True,
             )
+            if reg_final_odb is not None and reg_final_odb.get("viavel"):
+                self.melhor_registro["nome_job"] = "JobOpt_Final"
 
         tempo_total = time.time() - inicio_total
         comparacao = self._construir_comparacao(
@@ -1028,15 +1191,13 @@ class OtimizadorTrocadorCalor:
         resumo = {
             "data_execucao": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "formulacao": {
-                "funcao_objetivo": "J(x) = w_Q * (Q_0 / Q_medio) + w_m * (m_solido / m_0)",
-                "pesos_brutos": self.pesos_brutos,
-                "pesos_normalizados": {
-                    "transferencia_calor": self.peso_calor,
-                    "massa_solido": self.peso_massa,
-                },
-                "referencias_modelo_inicial": {
+                "funcao_objetivo": "maximizar f(x) = Q_medio / comprimento (W/m)",
+                "metrica": self.metrica_objetivo,
+                "unidade": self.unidade_objetivo,
+                "sentido": self.sentido_objetivo,
+                "referencia_modelo_inicial": {
+                    "Q_por_comprimento_0": self.q_por_comprimento_referencia,
                     "Q_0": self.q_referencia,
-                    "m_0": self.massa_referencia,
                 },
                 "tolerancias": {
                     "funcao_objetivo": self.tol_objetivo,

@@ -28,7 +28,7 @@ from geometria_bloco import ConstrutorGeometriaBloco
 from simulacao_termica import SimulacaoTransferenciaCalor
 from validacao import Validador
 
-# Modos disponiveis: 'unico', 'parametrico', 'otimizacao', 'validacao'
+# Modos disponiveis: 'unico', 'parametrico'
 MODO_EXECUCAO = "unico"
 
 

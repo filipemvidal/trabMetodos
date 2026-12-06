@@ -43,6 +43,14 @@ class SimulacaoTransferenciaCalor:
         ".prt",
         ".sim",
         ".log",
+        ".lck",
+        ".ipm",
+        ".mdl",
+        ".stt",
+        ".abq",
+        ".pac",
+        ".sel",
+        ".res",
     )
 
     def __init__(
@@ -116,6 +124,28 @@ class SimulacaoTransferenciaCalor:
                 thicknessAssignment=FROM_SECTION,
             )
 
+    def _limpar_malha_e_sementes(self):
+        try:
+            self.peca.deleteMesh(regions=self.peca.cells)
+        except Exception:
+            pass
+        try:
+            self.peca.deleteSeeds(regions=self.peca.edges)
+        except Exception:
+            pass
+
+    def _malha_valida_por_regiao(self):
+        if len(self.peca.elements) == 0:
+            return False
+        if len(self.peca.sets["Set_Matriz"].elements) == 0:
+            return False
+        total_tubos = sum(len(linha) for linha in self.matriz_secoes)
+        for indice_tubo in range(1, total_tubos + 1):
+            nome_set = "Set_Tubo_{}".format(indice_tubo)
+            if len(self.peca.sets[nome_set].elements) == 0:
+                return False
+        return True
+
     def gerar_malha(self):
         malha_config = CONSTANTES["MALHA"]
         raio_malha = self.geometria["raio_malha"]
@@ -127,6 +157,7 @@ class SimulacaoTransferenciaCalor:
         fator_refinamento_local_min = float(
             malha_config.get("fator_refinamento_local_min", 0.25)
         )
+        max_tentativas = int(malha_config.get("max_tentativas_malha", 3))
 
         bbox = self.peca.cells.getBoundingBox()
         largura_x = max(1e-9, float(bbox["high"][0] - bbox["low"][0]))
@@ -139,21 +170,15 @@ class SimulacaoTransferenciaCalor:
         )
 
         if (
-            self.comprimento / tamanho_global_base
+            self.comprimento / float(tamanho_global_base)
             > malha_config["limite_elementos_comprimento"]
         ):
             n_z_efetivo = float(malha_config["numero_arestas_z"])
         else:
-            n_z_efetivo = max(1.0, self.comprimento / tamanho_global_base)
+            n_z_efetivo = max(1.0, self.comprimento / float(tamanho_global_base))
 
         max_elementos_xy = max(1.0, float(max_elementos_alvo) / n_z_efetivo)
         tamanho_global = max(tamanho_global_base, math.sqrt(area_xy / max_elementos_xy))
-
-        self.peca.seedPart(
-            size=tamanho_global,
-            deviationFactor=malha_config["deviation_factor"],
-            minSizeFactor=malha_config["min_size_factor"],
-        )
 
         proporcao = malha_config["proporcao_extremos_z"]
         z_min = proporcao * self.comprimento
@@ -162,47 +187,19 @@ class SimulacaoTransferenciaCalor:
         def eh_aresta_z(aresta):
             return z_min < aresta.pointOn[0][2] < z_max
 
-        if (
-            self.comprimento / tamanho_global
-            > malha_config["limite_elementos_comprimento"]
-        ):
-            arestas_z = [aresta for aresta in self.peca.edges if eh_aresta_z(aresta)]
-            if arestas_z:
-                self.peca.seedEdgeByNumber(
-                    edges=arestas_z,
-                    number=malha_config["numero_arestas_z"],
-                    constraint=FIXED,
-                )
-
         celulas_matriz = self.peca.sets["Set_Matriz"].cells
         celulas_tubos = self.peca.sets["Set_Todos_Tubos"].cells
+        arestas_z = tuple(aresta for aresta in self.peca.edges if eh_aresta_z(aresta))
 
-        tamanho_gap = min(
-            espaco_x * malha_config["fator_espaco"],
-            espaco_y * malha_config["fator_espaco"],
+        indices_arestas_tubos = set()
+        for celula in celulas_tubos:
+            indices_arestas_tubos.update(celula.getEdges())
+
+        arestas_tubos_xy = tuple(
+            self.peca.edges[idx]
+            for idx in indices_arestas_tubos
+            if not eh_aresta_z(self.peca.edges[idx])
         )
-        if tamanho_gap < tamanho_global:
-            tamanho_local = max(
-                tamanho_gap,
-                tamanho_global * fator_refinamento_local_min,
-            )
-            indices_arestas_tubos = set()
-            for celula in celulas_tubos:
-                indices_arestas_tubos.update(celula.getEdges())
-
-            arestas_tubos_xy = [
-                self.peca.edges[idx]
-                for idx in indices_arestas_tubos
-                if not eh_aresta_z(self.peca.edges[idx])
-            ]
-            if arestas_tubos_xy:
-                self.peca.seedEdgeBySize(
-                    edges=arestas_tubos_xy,
-                    size=tamanho_local,
-                    deviationFactor=malha_config["deviation_factor"],
-                    minSizeFactor=malha_config["min_size_factor"],
-                    constraint=FINER,
-                )
 
         tipos_matriz = (
             mesh.ElemType(elemCode=DC3D8, elemLibrary=STANDARD),
@@ -218,9 +215,87 @@ class SimulacaoTransferenciaCalor:
             regions=celulas_matriz, elemShape=HEX_DOMINATED, technique=SWEEP
         )
         self.peca.setMeshControls(regions=celulas_tubos, elemShape=HEX, technique=SWEEP)
-        self.peca.generateMesh()
 
-        num_elementos = len(self.peca.elements)
+        tamanho_gap = min(
+            espaco_x * malha_config["fator_espaco"],
+            espaco_y * malha_config["fator_espaco"],
+        )
+
+        num_elementos = 0
+        for tentativa in range(1, max(1, max_tentativas) + 1):
+            if tentativa > 1:
+                self._limpar_malha_e_sementes()
+
+            self.peca.seedPart(
+                size=tamanho_global,
+                deviationFactor=malha_config["deviation_factor"],
+                minSizeFactor=malha_config["min_size_factor"],
+            )
+
+            if (
+                self.comprimento / float(tamanho_global)
+                > malha_config["limite_elementos_comprimento"]
+                and arestas_z
+            ):
+                self.peca.seedEdgeByNumber(
+                    edges=arestas_z,
+                    number=malha_config["numero_arestas_z"],
+                    constraint=FIXED,
+                )
+
+            # Nas tentativas extras, relaxa ou remove o refinamento local agressivo nos tubos
+            aplicar_refinamento_local = (
+                tentativa < max_tentativas and tamanho_gap < tamanho_global
+            )
+            if aplicar_refinamento_local and arestas_tubos_xy:
+                fator_local = min(
+                    0.9, fator_refinamento_local_min * (1.5 ** (tentativa - 1))
+                )
+                tamanho_local = max(tamanho_gap, tamanho_global * fator_local)
+                if tamanho_local < tamanho_global:
+                    self.peca.seedEdgeBySize(
+                        edges=arestas_tubos_xy,
+                        size=tamanho_local,
+                        deviationFactor=malha_config["deviation_factor"],
+                        minSizeFactor=malha_config["min_size_factor"],
+                        constraint=FINER,
+                    )
+
+            self.peca.generateMesh()
+            num_elementos = len(self.peca.elements)
+            malha_completa = self._malha_valida_por_regiao()
+            dentro_limite = (
+                max_elementos_absoluto <= 0 or num_elementos <= max_elementos_absoluto
+            )
+
+            if malha_completa and dentro_limite:
+                return
+
+            if tentativa < max_tentativas:
+                if not dentro_limite and max_elementos_alvo > 0:
+                    fator_escala = max(
+                        1.25,
+                        math.sqrt(float(num_elementos) / float(max_elementos_alvo))
+                        * 1.15,
+                    )
+                    print(
+                        "  Aviso: malha com {} elementos excedeu limite ({}). "
+                        "Reajustando tamanho_global (x{:.2f})...".format(
+                            num_elementos, max_elementos_absoluto, fator_escala
+                        )
+                    )
+                    tamanho_global *= fator_escala
+                else:
+                    print(
+                        "  Aviso: malha incompleta na tentativa {}. "
+                        "Reajustando tamanho_global (x0.85)...".format(tentativa)
+                    )
+                    tamanho_global *= 0.85
+
+        if not self._malha_valida_por_regiao():
+            raise RuntimeError(
+                "Falha ao gerar malha completa para a matriz e todos os tubos."
+            )
         if max_elementos_absoluto > 0 and num_elementos > max_elementos_absoluto:
             raise RuntimeError(
                 "Malha excedeu o limite maximo permitido ({} > {} elementos).".format(
@@ -306,7 +381,9 @@ class SimulacaoTransferenciaCalor:
             for tipo_fluido in linha:
                 conjunto_tubo = self.peca.sets["Set_Tubo_{}".format(indice_tubo)]
                 for elemento in conjunto_tubo.elements:
-                    labels_nos[tipo_fluido].update(elemento.connectivity)
+                    labels_nos[tipo_fluido].update(
+                        no.label for no in elemento.getNodes()
+                    )
                 indice_tubo += 1
 
         tipos_presentes = set(valor for linha in self.matriz_secoes for valor in linha)
@@ -420,9 +497,7 @@ class SimulacaoTransferenciaCalor:
                     for linha in conteudo_log.splitlines()
                     if linha.strip()
                 ]
-                erros_log = [
-                    linha for linha in linhas_log if "ERROR" in linha.upper()
-                ]
+                erros_log = [linha for linha in linhas_log if "ERROR" in linha.upper()]
                 if erros_log:
                     detalhes.append(
                         "{} -> {}".format(caminho_log, " | ".join(erros_log[-3:]))
@@ -573,8 +648,11 @@ class SimulacaoTransferenciaCalor:
                     )
 
     def _fechar_odb_se_aberto(self, caminho_odb):
+        odbs_abertos = getattr(session, "odbs", None)
+        if not odbs_abertos:
+            return
         caminho_abs = os.path.abspath(caminho_odb)
-        for chave, odb_aberto in list(session.odbs.items()):
+        for chave, odb_aberto in list(odbs_abertos.items()):
             if chave == caminho_odb or os.path.abspath(chave) == caminho_abs:
                 odb_aberto.close()
 
@@ -587,6 +665,99 @@ class SimulacaoTransferenciaCalor:
             del mdb.models[self.nome_modelo]
             self.modelo = None
             self.peca = None
+
+    def _calcular_temp_media_saida_tubo(
+        self,
+        conjunto_tubo,
+        nos_por_label,
+        temperaturas_por_no,
+        z_saida,
+        tolerancia_z,
+        nome_variavel_temperatura,
+        rotulo_tipo,
+        indice_tubo,
+    ):
+        labels_saida = set()
+        soma_t_area = 0.0
+        soma_area = 0.0
+
+        for elemento in conjunto_tubo.elements:
+            nos_face = []
+            for no in elemento.getNodes():
+                label = no.label
+                if label not in nos_por_label:
+                    raise RuntimeError(
+                        "Nos da malha do tubo {} {} nao foram "
+                        "encontrados na instancia do ODB.".format(
+                            rotulo_tipo, indice_tubo
+                        )
+                    )
+                if abs(nos_por_label[label].coordinates[2] - z_saida) <= tolerancia_z:
+                    nos_face.append(label)
+                    labels_saida.add(label)
+
+            num_nos_face = len(nos_face)
+            if num_nos_face < 3:
+                continue
+
+            pontos = []
+            soma_t_face = 0.0
+            for label in nos_face:
+                if label not in temperaturas_por_no:
+                    raise RuntimeError(
+                        "A temperatura {} do no {} do tubo {} {} nao "
+                        "esta disponivel no resultado.".format(
+                            nome_variavel_temperatura,
+                            label,
+                            rotulo_tipo,
+                            indice_tubo,
+                        )
+                    )
+                coord = nos_por_label[label].coordinates
+                pontos.append((float(coord[0]), float(coord[1])))
+                soma_t_face += temperaturas_por_no[label]
+
+            cx = sum(p[0] for p in pontos) / float(num_nos_face)
+            cy = sum(p[1] for p in pontos) / float(num_nos_face)
+            pontos.sort(key=lambda p: math.atan2(p[1] - cy, p[0] - cx))
+
+            area_face = 0.0
+            for i in range(num_nos_face):
+                x1, y1 = pontos[i]
+                x2, y2 = pontos[(i + 1) % num_nos_face]
+                area_face += x1 * y2 - x2 * y1
+            area_face = 0.5 * abs(area_face)
+
+            if area_face > 0.0:
+                t_face = soma_t_face / float(num_nos_face)
+                soma_t_area += t_face * area_face
+                soma_area += area_face
+
+        if not labels_saida:
+            raise RuntimeError(
+                "Nenhum no de saida em z={} foi encontrado para "
+                "o tubo {} {}.".format(z_saida, rotulo_tipo, indice_tubo)
+            )
+
+        if soma_area > 0.0:
+            temp_media_saida = soma_t_area / soma_area
+        else:
+            temperaturas_saida = []
+            for label in labels_saida:
+                if label not in temperaturas_por_no:
+                    raise RuntimeError(
+                        "A temperatura {} do no {} do tubo {} {} nao "
+                        "esta disponivel no resultado.".format(
+                            nome_variavel_temperatura,
+                            label,
+                            rotulo_tipo,
+                            indice_tubo,
+                        )
+                    )
+                temperaturas_saida.append(temperaturas_por_no[label])
+            temp_media_saida = sum(temperaturas_saida) / float(len(temperaturas_saida))
+
+        return temp_media_saida, len(labels_saida)
 
     def coletar_resultados(self, odb, log=False):
         nome_step = "TransferenciaDeCalor"
@@ -641,7 +812,8 @@ class SimulacaoTransferenciaCalor:
         materiais = CONSTANTES["MATERIAIS"]
         velocidades = CONSTANTES["VELOCIDADES"]
         temperaturas_entrada = CONSTANTES["TEMPERATURAS"]
-        tolerancia_z = max(1.0, abs(self.comprimento)) * 1e-8
+
+        tolerancia_z = max(1e-5, abs(float(self.comprimento)) * 1e-5)
 
         resultados_tubos_quentes = []
         resultados_tubos_frios = []
@@ -660,47 +832,17 @@ class SimulacaoTransferenciaCalor:
                 )
 
                 conjunto_tubo = self.peca.sets["Set_Tubo_{}".format(indice_tubo)]
-                labels_nos_tubo = set()
-                for elemento in conjunto_tubo.elements:
-                    labels_nos_tubo.update(elemento.connectivity)
-
-                if labels_nos_tubo.difference(nos_por_label):
-                    raise RuntimeError(
-                        "Nos da malha do tubo {} {} nao foram "
-                        "encontrados na instancia do ODB.".format(
-                            rotulo_tipo, indice_tubo
-                        )
-                    )
-
-                labels_saida = [
-                    label
-                    for label in labels_nos_tubo
-                    if abs(nos_por_label[label].coordinates[2] - z_saida)
-                    <= tolerancia_z
-                ]
-                if not labels_saida:
-                    raise RuntimeError(
-                        "Nenhum no de saida em z={} foi encontrado para "
-                        "o tubo {} {}.".format(z_saida, rotulo_tipo, indice_tubo)
-                    )
-
-                temperaturas_saida = []
-                for label in labels_saida:
-                    if label not in temperaturas_por_no:
-                        raise RuntimeError(
-                            "A temperatura {} do no {} do tubo {} {} nao "
-                            "esta disponivel no resultado.".format(
-                                nome_variavel_temperatura,
-                                label,
-                                rotulo_tipo,
-                                indice_tubo,
-                            )
-                        )
-                    temperaturas_saida.append(temperaturas_por_no[label])
-
-                temp_media_saida = sum(temperaturas_saida) / float(
-                    len(temperaturas_saida)
+                temp_media_saida, num_nos_saida = self._calcular_temp_media_saida_tubo(
+                    conjunto_tubo=conjunto_tubo,
+                    nos_por_label=nos_por_label,
+                    temperaturas_por_no=temperaturas_por_no,
+                    z_saida=z_saida,
+                    tolerancia_z=tolerancia_z,
+                    nome_variavel_temperatura=nome_variavel_temperatura,
+                    rotulo_tipo=rotulo_tipo,
+                    indice_tubo=indice_tubo,
                 )
+
                 volume_tubo = sum(
                     celula.getSize(printResults=False) for celula in conjunto_tubo.cells
                 )
@@ -725,7 +867,7 @@ class SimulacaoTransferenciaCalor:
                     "tubo": indice_tubo,
                     "tipo": rotulo_tipo,
                     "temperatura_media_saida": temp_media_saida,
-                    "numero_nos": len(temperaturas_saida),
+                    "numero_nos": num_nos_saida,
                     "volume": volume_tubo,
                     "area_secao": area_secao,
                     "vazao_massica": vazao_massica,

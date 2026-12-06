@@ -11,3 +11,4 @@
 *.jnl
 *.sta
 *.pyc
+*.venv

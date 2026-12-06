@@ -47,6 +47,7 @@ CONSTANTES = {
         "max_elementos_alvo": 60000,
         "max_elementos_absoluto": 120000,
         "fator_refinamento_local_min": 0.25,
+        "max_tentativas_malha": 3,
     },
     "JOB": {
         "memoria_percentual": 90,
@@ -74,9 +75,10 @@ CONSTANTES = {
             "diametro_tubo_frio": {"min": 0.05, "max": 0.35, "tipo": "float"},
             "diametro_tubo_quente": {"min": 0.05, "max": 0.35, "tipo": "float"},
         },
-        "pesos_objetivo": {
-            "transferencia_calor": 0.6,
-            "massa_solido": 0.3,
+        "objetivo": {
+            "metrica": "Q_por_comprimento",
+            "unidade": "W/m",
+            "sentido": "maximizar",
         },
         "tolerancias": {
             "funcao_objetivo": 1e-4,

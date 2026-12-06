@@ -2,7 +2,7 @@
 #
 # Abaqus/CAE Release 6.14-5 replay file
 # Internal Version: 2015_08_18-11.37.49 135153
-# Run by Usuario on Sat Dec 05 21:08:48 2026
+# Run by Usuario on Sun Dec 06 16:32:05 2026
 #
 
 # from driverUtils import executeOnCaeGraphicsStartup
@@ -42,7 +42,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (13.1s) | Q_medio=6153940.79 W | massa=3873.19 kg | T_q=86.76 | T_f=8.21
+#:   -> OK (13.4s) | watts/metro=540099.45 W/m | Q_medio=1080198.89 W | massa=3873.19 kg | T_q=97.93 | T_f=1.65
 #: 
 #: [Parametrico 2/22] Executando largura=0.8 (job: JobPar_002)...
 #: 
@@ -63,7 +63,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (23.7s) | Q_medio=2596767.34 W | massa=2793.19 kg | T_q=94.69 | T_f=3.69
+#:   -> OK (22.7s) | watts/metro=491498.32 W/m | Q_medio=982996.63 W | massa=2793.19 kg | T_q=98.12 | T_f=1.50
 #: [Parametrico 3/22] largura=1.0 -> reutilizado do cache (status: ok)
 #: 
 #: [Parametrico 4/22] Executando largura=1.2 (job: JobPar_003)...
@@ -85,7 +85,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (13.2s) | Q_medio=6074981.47 W | massa=4953.19 kg | T_q=86.99 | T_f=8.15
+#:   -> OK (13.3s) | watts/metro=490201.41 W/m | Q_medio=980402.82 W | massa=4953.19 kg | T_q=98.12 | T_f=1.50
 #: 
 #: [Parametrico 5/22] Executando altura=0.8 (job: JobPar_004)...
 #: 
@@ -106,7 +106,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (41.8s) | Q_medio=2647230.33 W | massa=2793.19 kg | T_q=94.58 | T_f=3.75
+#:   -> OK (22.7s) | watts/metro=488933.89 W/m | Q_medio=977867.77 W | massa=2793.19 kg | T_q=98.13 | T_f=1.49
 #: [Parametrico 6/22] altura=1.0 -> reutilizado do cache (status: ok)
 #: 
 #: [Parametrico 7/22] Executando altura=1.2 (job: JobPar_005)...
@@ -128,7 +128,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       14
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (13.3s) | Q_medio=6076431.09 W | massa=4953.19 kg | T_q=87.02 | T_f=8.18
+#:   -> OK (13.3s) | watts/metro=486968.96 W/m | Q_medio=973937.91 W | massa=4953.19 kg | T_q=98.14 | T_f=1.49
 #: 
 #: [Parametrico 8/22] Executando comprimento=1.5 (job: JobPar_006)...
 #: 
@@ -149,7 +149,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (15.5s) | Q_medio=5834136.95 W | massa=2904.89 kg | T_q=87.37 | T_f=7.72
+#:   -> OK (11.1s) | watts/metro=541420.82 W/m | Q_medio=812131.24 W | massa=2904.89 kg | T_q=98.45 | T_f=1.24
 #: [Parametrico 9/22] comprimento=2.0 -> reutilizado do cache (status: ok)
 #: 
 #: [Parametrico 10/22] Executando comprimento=2.5 (job: JobPar_007)...
@@ -171,7 +171,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (19.8s) | Q_medio=6473880.60 W | massa=4841.48 kg | T_q=86.14 | T_f=8.69
+#:   -> OK (11.4s) | watts/metro=535361.09 W/m | Q_medio=1338402.73 W | massa=4841.48 kg | T_q=97.44 | T_f=2.04
 #: 
 #: [Parametrico 11/22] Executando furos_na_linha=2 (job: JobPar_008)...
 #: 
@@ -192,7 +192,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       11
 #: Number of Node Sets:          13
 #: Number of Steps:              1
-#:   -> OK (19.7s) | Q_medio=9320602.81 W | massa=4382.12 kg | T_q=78.35 | T_f=25.81
+#:   -> OK (13.2s) | watts/metro=292446.56 W/m | Q_medio=584893.12 W | massa=4382.12 kg | T_q=98.51 | T_f=1.49
 #: [Parametrico 12/22] furos_na_linha=3 -> reutilizado do cache (status: ok)
 #: 
 #: [Parametrico 13/22] Executando furos_na_linha=4 (job: JobPar_009)...
@@ -214,7 +214,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       17
 #: Number of Node Sets:          19
 #: Number of Steps:              1
-#:   -> OK (50.2s) | Q_medio=3658014.66 W | massa=3364.25 kg | T_q=95.29 | T_f=4.60
+#:   -> OK (80.1s) | watts/metro=757033.02 W/m | Q_medio=1514066.03 W | massa=3364.25 kg | T_q=98.07 | T_f=1.93
 #: 
 #: [Parametrico 14/22] Executando furos_na_coluna=2 (job: JobPar_010)...
 #: 
@@ -235,7 +235,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       11
 #: Number of Node Sets:          13
 #: Number of Steps:              1
-#:   -> OK (11.1s) | Q_medio=3457237.16 W | massa=4382.12 kg | T_q=92.72 | T_f=10.32
+#:   -> OK (15.8s) | watts/metro=293436.50 W/m | Q_medio=586873.01 W | massa=4382.12 kg | T_q=98.51 | T_f=1.50
 #: [Parametrico 15/22] furos_na_coluna=3 -> reutilizado do cache (status: ok)
 #: 
 #: [Parametrico 16/22] Executando furos_na_coluna=4 (job: JobPar_011)...
@@ -257,7 +257,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       18
 #: Number of Node Sets:          19
 #: Number of Steps:              1
-#:   -> OK (36.5s) | Q_medio=2563322.96 W | massa=3364.25 kg | T_q=96.63 | T_f=3.16
+#:   -> OK (67.6s) | watts/metro=757328.04 W/m | Q_medio=1514656.09 W | massa=3364.25 kg | T_q=98.07 | T_f=1.93
 #: 
 #: [Parametrico 17/22] Executando diametro_tubo_frio=0.15 (job: JobPar_012)...
 #: 
@@ -278,7 +278,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (13.1s) | Q_medio=5074799.85 W | massa=4244.29 kg | T_q=87.25 | T_f=9.43
+#:   -> OK (17.8s) | watts/metro=439754.71 W/m | Q_medio=879509.43 W | massa=4244.29 kg | T_q=98.32 | T_f=2.39
 #: [Parametrico 18/22] diametro_tubo_frio=0.2 -> reutilizado do cache (status: ok)
 #: 
 #: [Parametrico 19/22] Executando diametro_tubo_frio=0.25 (job: JobPar_013)...
@@ -300,7 +300,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (15.3s) | Q_medio=2957759.81 W | massa=3396.06 kg | T_q=94.29 | T_f=2.86
+#:   -> OK (23.2s) | watts/metro=447015.20 W/m | Q_medio=894030.41 W | massa=3396.06 kg | T_q=98.29 | T_f=0.87
 #: 
 #: [Parametrico 20/22] Executando diametro_tubo_quente=0.15 (job: JobPar_014)...
 #: 
@@ -321,7 +321,7 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       15
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (13.1s) | Q_medio=4661001.23 W | massa=4170.07 kg | T_q=85.66 | T_f=7.79
+#:   -> OK (13.4s) | watts/metro=432177.16 W/m | Q_medio=864354.31 W | massa=4170.07 kg | T_q=97.06 | T_f=1.32
 #: [Parametrico 21/22] diametro_tubo_quente=0.2 -> reutilizado do cache (status: ok)
 #: 
 #: [Parametrico 22/22] Executando diametro_tubo_quente=0.25 (job: JobPar_015)...
@@ -343,24 +343,24 @@ execfile('main.py', __main__.__dict__)
 #: Number of Element Sets:       14
 #: Number of Node Sets:          16
 #: Number of Steps:              1
-#:   -> OK (15.3s) | Q_medio=3019898.85 W | massa=3491.48 kg | T_q=95.66 | T_f=3.80
+#:   -> OK (16.4s) | watts/metro=448699.40 W/m | Q_medio=897398.80 W | massa=3491.48 kg | T_q=98.90 | T_f=1.37
 #: 
-#: Aviso: matplotlib indisponivel neste ambiente (No module named matplotlib). Os dados foram salvos em CSV/JSON para plotagem externa.
+#: Aviso: nao foi possivel gerar graficos automaticamente (invalid syntax (imprime.py, line 690)). Execute 'python imprime.py resultados_parametrico\estudo_parametrico_resultados.csv' externamente.
 #: 
 #: ==============================================================================
 #: RESUMO DO ESTUDO PARAMETRICO (UNIVARIADO)
 #: ==============================================================================
-#: Casos planejados: 22 | Validos: 22 | Invalidos: 0 | Erros: 0 | Simulacoes executadas: 15 | Tempo total: 314.9s
+#: Casos planejados: 22 | Validos: 22 | Invalidos: 0 | Erros: 0 | Simulacoes executadas: 15 | Tempo total: 355.6s
 #: 
-#: Parametro                 Amp Q_medio    Amp Q (%)      Amp Massa    Amp m (%)
+#: Parametro                     Amp W/m  Amp W/m (%)    Amp Q_medio    Amp Q (%)
 #: ------------------------------------------------------------------------------
-#: furos_na_linha             5662588.15       92.02%        1017.88       26.28%
-#: furos_na_coluna            3590617.83       58.35%        1017.88       26.28%
-#: largura                    3557173.46       57.80%        2160.00       55.77%
-#: altura                     3506710.46       56.98%        2160.00       55.77%
-#: diametro_tubo_frio         3196180.99       51.94%         848.23       21.90%
-#: diametro_tubo_quente       3134041.95       50.93%         678.58       17.52%
-#: comprimento                 639743.65       10.40%        1936.59       50.00%
+#: furos_na_linha              464586.46       86.02%      929172.91       86.02%
+#: furos_na_coluna             463891.54       85.89%      927783.08       85.89%
+#: diametro_tubo_quente        107922.29       19.98%      215844.58       19.98%
+#: diametro_tubo_frio          100344.73       18.58%      200689.46       18.58%
+#: altura                       53130.49        9.84%      106260.98        9.84%
+#: largura                      49898.03        9.24%       99796.07        9.24%
+#: comprimento                   6059.73        1.12%      526271.49       48.72%
 #: 
 #: Arquivos salvos:
 #:   - CSV:  C:\Users\Usuario\Documents\GitHub\trabMetodos\scripts\resultados_parametrico\estudo_parametrico_resultados.csv
