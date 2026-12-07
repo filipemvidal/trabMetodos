@@ -22,6 +22,9 @@ NOMES_VARIAVEIS = (
     "diametro_tubo_quente",
 )
 
+VARIAVEIS_DIMENSAO_SOLIDO = ("largura", "altura", "comprimento")
+VARIAVEIS_DIAMETRO = ("diametro_tubo_frio", "diametro_tubo_quente")
+
 COLUNAS_HISTORICO_CSV = (
     "avaliacao",
     "iteracao",
@@ -103,6 +106,41 @@ class OtimizadorTrocadorCalor:
         self.semente_aleatoria = int(self.configuracao.get("semente_aleatoria", 42))
         self.rng = random.Random(self.semente_aleatoria)
 
+        cfg_reduzido = dict(self.configuracao.get("espaco_reduzido", {}))
+        self.espaco_reduzido_ativo = bool(cfg_reduzido.get("ativo", False))
+        self.fixar_dimensoes_no_maximo = bool(
+            cfg_reduzido.get("fixar_dimensoes_no_maximo", True)
+        )
+        self.diametros_independentes = bool(
+            cfg_reduzido.get("diametros_independentes", True)
+        )
+        self.expandir_diametros_ate_limite = bool(
+            cfg_reduzido.get("expandir_diametros_ate_limite", True)
+        )
+        self.respeitar_teto_diametro_config = bool(
+            cfg_reduzido.get("respeitar_teto_diametro_config", False)
+        )
+        self.explorar_simetria_grade = bool(
+            cfg_reduzido.get("explorar_simetria_grade", True)
+        )
+
+        variaveis_ativas = []
+        for nome in NOMES_VARIAVEIS:
+            if (
+                self.espaco_reduzido_ativo
+                and self.fixar_dimensoes_no_maximo
+                and nome in VARIAVEIS_DIMENSAO_SOLIDO
+            ):
+                continue
+            if (
+                self.espaco_reduzido_ativo
+                and not self.diametros_independentes
+                and nome in VARIAVEIS_DIAMETRO
+            ):
+                continue
+            variaveis_ativas.append(nome)
+        self.variaveis_ativas = tuple(variaveis_ativas)
+
         objetivo_cfg = dict(self.configuracao.get("objetivo", {}))
         self.metrica_objetivo = objetivo_cfg.get("metrica", "Q_por_comprimento")
         self.unidade_objetivo = objetivo_cfg.get("unidade", "W/m")
@@ -113,7 +151,10 @@ class OtimizadorTrocadorCalor:
             if parametros_iniciais is None
             else parametros_iniciais
         )
-        self.parametros_iniciais = self._normalizar_candidato(base_origem)
+        # Mantem o modelo inicial original para comparacao justa
+        self.parametros_iniciais = self._normalizar_candidato(
+            base_origem, aplicar_reducao=False
+        )
 
         self.diretorio_saida = diretorio_saida
         self.manter_odb_finais = bool(manter_odb_finais)
@@ -148,18 +189,93 @@ class OtimizadorTrocadorCalor:
     def _eh_inteira(self, nome):
         return self.variaveis_config[nome].get("tipo") == "int"
 
-    def _normalizar_candidato(self, candidato):
+    def _ignorar_teto_diametro(self, aplicar_reducao):
+        return (
+            aplicar_reducao
+            and self.espaco_reduzido_ativo
+            and not self.respeitar_teto_diametro_config
+        )
+
+    def _pode_usar_simetria_grade(self, candidato=None):
+        if not (self.espaco_reduzido_ativo and self.explorar_simetria_grade):
+            return False
+        min_nx = int(self.variaveis_config["furos_na_linha"]["min"])
+        max_nx = int(self.variaveis_config["furos_na_linha"]["max"])
+        min_ny = int(self.variaveis_config["furos_na_coluna"]["min"])
+        max_ny = int(self.variaveis_config["furos_na_coluna"]["max"])
+        if min_nx != min_ny or max_nx != max_ny:
+            return False
+        if candidato is not None:
+            return (
+                abs(float(candidato["largura"]) - float(candidato["altura"])) <= 1e-9
+            )
+        if not self.fixar_dimensoes_no_maximo:
+            return False
+        return (
+            abs(
+                float(self.variaveis_config["largura"]["max"])
+                - float(self.variaveis_config["altura"]["max"])
+            )
+            <= 1e-9
+        )
+
+    def _calcular_diametro_igual_maximo(self, largura, altura, nx, ny):
+        gap_min = float(CONSTANTES["GAP_MINIMO"])
+        margem = max(1e-4, self.tol_restricoes)
+        d_max_x = (float(largura) - gap_min * (int(nx) + 1)) / float(nx) - margem
+        d_max_y = (float(altura) - gap_min * (int(ny) + 1)) / float(ny) - margem
+        return round(min(d_max_x, d_max_y), 6)
+
+    def _normalizar_candidato(self, candidato, aplicar_reducao=True):
         normalizado = {}
+        ignorar_teto_d = self._ignorar_teto_diametro(aplicar_reducao)
+
         for nome in NOMES_VARIAVEIS:
             limites = self.variaveis_config[nome]
-            val_min = limites["min"]
-            val_max = limites["max"]
+            val_min = float(limites["min"])
+            val_max = float(limites["max"])
             valor = float(candidato[nome])
-            valor = max(float(val_min), min(float(val_max), valor))
+
+            if ignorar_teto_d and nome in VARIAVEIS_DIAMETRO:
+                valor = max(val_min, valor)
+            else:
+                valor = max(val_min, min(val_max, valor))
+
             if self._eh_inteira(nome):
                 normalizado[nome] = int(round(valor))
             else:
                 normalizado[nome] = round(valor, 6)
+
+        if aplicar_reducao and self.espaco_reduzido_ativo:
+            if self.fixar_dimensoes_no_maximo:
+                for nome_dim in VARIAVEIS_DIMENSAO_SOLIDO:
+                    normalizado[nome_dim] = round(
+                        float(self.variaveis_config[nome_dim]["max"]), 6
+                    )
+
+            if self._pode_usar_simetria_grade(normalizado):
+                nx = normalizado["furos_na_linha"]
+                ny = normalizado["furos_na_coluna"]
+                if nx > ny:
+                    normalizado["furos_na_linha"] = ny
+                    normalizado["furos_na_coluna"] = nx
+
+            if not self.diametros_independentes:
+                d_max_geom = self._calcular_diametro_igual_maximo(
+                    normalizado["largura"],
+                    normalizado["altura"],
+                    normalizado["furos_na_linha"],
+                    normalizado["furos_na_coluna"],
+                )
+                for nome_d in VARIAVEIS_DIAMETRO:
+                    d_min_var = float(self.variaveis_config[nome_d]["min"])
+                    d_alvo = d_max_geom
+                    if self.respeitar_teto_diametro_config:
+                        d_alvo = min(
+                            float(self.variaveis_config[nome_d]["max"]), d_alvo
+                        )
+                    normalizado[nome_d] = round(max(d_min_var, d_alvo), 6)
+
         return normalizado
 
     def _chave_candidato(self, candidato):
@@ -172,14 +288,17 @@ class OtimizadorTrocadorCalor:
             for nome in NOMES_VARIAVEIS
         )
 
-    def _validar_candidato(self, candidato):
+    def _validar_candidato(self, candidato, aplicar_reducao=True):
+        ignorar_teto_d = self._ignorar_teto_diametro(aplicar_reducao)
+
         for nome in NOMES_VARIAVEIS:
             limites = self.variaveis_config[nome]
             valor = candidato[nome]
-            if (
-                valor < limites["min"] - self.tol_restricoes
-                or valor > limites["max"] + self.tol_restricoes
-            ):
+            abaixo_min = valor < limites["min"] - self.tol_restricoes
+            acima_max = (not (ignorar_teto_d and nome in VARIAVEIS_DIAMETRO)) and (
+                valor > limites["max"] + self.tol_restricoes
+            )
+            if abaixo_min or acima_max:
                 return (
                     False,
                     "Variavel '{}' fora dos limites [{}, {}].".format(
@@ -217,75 +336,187 @@ class OtimizadorTrocadorCalor:
 
         return True, "", matriz_secoes
 
+    def _validar_par_diametros(self, cand, df, dq, matriz_secoes):
+        d_min_f = float(self.variaveis_config["diametro_tubo_frio"]["min"])
+        d_min_q = float(self.variaveis_config["diametro_tubo_quente"]["min"])
+        if df < d_min_f - 1e-9 or dq < d_min_q - 1e-9:
+            return False
+        if self.respeitar_teto_diametro_config:
+            d_max_f = float(self.variaveis_config["diametro_tubo_frio"]["max"])
+            d_max_q = float(self.variaveis_config["diametro_tubo_quente"]["max"])
+            if df > d_max_f + 1e-9 or dq > d_max_q + 1e-9:
+                return False
+
+        erro = EntradaParametros.validar_geometria(
+            cand["largura"],
+            cand["altura"],
+            cand["comprimento"],
+            cand["furos_na_linha"],
+            cand["furos_na_coluna"],
+            df,
+            dq,
+            matriz_secoes,
+        )
+        return not erro
+
+    def _ajustar_diametros_proporcionalmente(self, cand, permitir_expansao=False):
+        nx = int(cand["furos_na_linha"])
+        ny = int(cand["furos_na_coluna"])
+        if nx * ny < 2:
+            return False
+
+        matriz_secoes = EntradaParametros.gerar_matriz_padrao(nx, ny)
+        d_min_f = float(self.variaveis_config["diametro_tubo_frio"]["min"])
+        d_min_q = float(self.variaveis_config["diametro_tubo_quente"]["min"])
+        df = max(d_min_f, float(cand["diametro_tubo_frio"]))
+        dq = max(d_min_q, float(cand["diametro_tubo_quente"]))
+
+        if self.respeitar_teto_diametro_config:
+            df = min(float(self.variaveis_config["diametro_tubo_frio"]["max"]), df)
+            dq = min(float(self.variaveis_config["diametro_tubo_quente"]["max"]), dq)
+
+        par_valido = self._validar_par_diametros(cand, df, dq, matriz_secoes)
+
+        # Caso 1: par atual excede a geometria -> encolhe preservando a razao df/dq
+        if not par_valido:
+            if not self._validar_par_diametros(cand, d_min_f, d_min_q, matriz_secoes):
+                return False
+
+            lo = 0.0
+            hi = 1.0
+            melhor_f = d_min_f
+            melhor_q = d_min_q
+            for _ in range(24):
+                mid = 0.5 * (lo + hi)
+                tf = round(max(d_min_f, mid * df), 6)
+                tq = round(max(d_min_q, mid * dq), 6)
+                if self._validar_par_diametros(cand, tf, tq, matriz_secoes):
+                    lo = mid
+                    melhor_f = tf
+                    melhor_q = tq
+                else:
+                    hi = mid
+
+            cand["diametro_tubo_frio"] = melhor_f
+            cand["diametro_tubo_quente"] = melhor_q
+            return True
+
+        # Caso 2: par atual valido e expansao ativa -> cresce preservando a razao df/dq
+        if permitir_expansao:
+            gap_min = float(CONSTANTES["GAP_MINIMO"])
+            d_teto_geom = min(float(cand["largura"]), float(cand["altura"])) - 2.0 * gap_min
+            if self.respeitar_teto_diametro_config:
+                teto_f = min(
+                    float(self.variaveis_config["diametro_tubo_frio"]["max"]),
+                    d_teto_geom,
+                )
+                teto_q = min(
+                    float(self.variaveis_config["diametro_tubo_quente"]["max"]),
+                    d_teto_geom,
+                )
+            else:
+                teto_f = d_teto_geom
+                teto_q = d_teto_geom
+
+            k_hi = min(teto_f / max(df, 1e-9), teto_q / max(dq, 1e-9))
+            if k_hi > 1.0 + 1e-6:
+                tf_hi = round(k_hi * df, 6)
+                tq_hi = round(k_hi * dq, 6)
+                if self._validar_par_diametros(cand, tf_hi, tq_hi, matriz_secoes):
+                    cand["diametro_tubo_frio"] = tf_hi
+                    cand["diametro_tubo_quente"] = tq_hi
+                    return True
+
+                lo = 1.0
+                hi = k_hi
+                melhor_f = round(df, 6)
+                melhor_q = round(dq, 6)
+                for _ in range(24):
+                    mid = 0.5 * (lo + hi)
+                    tf = round(mid * df, 6)
+                    tq = round(mid * dq, 6)
+                    if self._validar_par_diametros(cand, tf, tq, matriz_secoes):
+                        lo = mid
+                        melhor_f = tf
+                        melhor_q = tq
+                    else:
+                        hi = mid
+
+                cand["diametro_tubo_frio"] = melhor_f
+                cand["diametro_tubo_quente"] = melhor_q
+                return True
+
+        cand["diametro_tubo_frio"] = round(df, 6)
+        cand["diametro_tubo_quente"] = round(dq, 6)
+        return True
+
     def _reparar_candidato(self, candidato):
-        reparado = self._normalizar_candidato(candidato)
+        reparado = self._normalizar_candidato(candidato, aplicar_reducao=True)
 
         if reparado["furos_na_linha"] * reparado["furos_na_coluna"] < 2:
-            if self.variaveis_config["furos_na_linha"]["max"] >= 2:
-                reparado["furos_na_linha"] = 2
-            elif self.variaveis_config["furos_na_coluna"]["max"] >= 2:
+            if self.variaveis_config["furos_na_coluna"]["max"] >= 2:
                 reparado["furos_na_coluna"] = 2
+            elif self.variaveis_config["furos_na_linha"]["max"] >= 2:
+                reparado["furos_na_linha"] = 2
+            reparado = self._normalizar_candidato(reparado, aplicar_reducao=True)
 
-        valido, _, _ = self._validar_candidato(reparado)
-        if valido:
-            return reparado
+        permitir_expansao = (
+            self.espaco_reduzido_ativo
+            and self.diametros_independentes
+            and self.expandir_diametros_ate_limite
+        )
+
+        # Passo 1: ajustar/expandir diametros preservando a razao df/dq
+        if self.diametros_independentes:
+            if self._ajustar_diametros_proporcionalmente(
+                reparado, permitir_expansao=permitir_expansao
+            ):
+                reparado = self._normalizar_candidato(reparado, aplicar_reducao=True)
+                valido, _, _ = self._validar_candidato(reparado, aplicar_reducao=True)
+                if valido:
+                    return reparado
+        else:
+            valido, _, _ = self._validar_candidato(reparado, aplicar_reducao=True)
+            if valido:
+                return reparado
 
         gap_min = float(CONSTANTES["GAP_MINIMO"])
         margem_seguranca = max(1e-4, self.tol_restricoes)
 
-        def _ajustar_diametros(cand):
-            nx = cand["furos_na_linha"]
-            ny = cand["furos_na_coluna"]
-            d_max_x = (cand["largura"] - gap_min * (nx + 1)) / float(
-                nx
-            ) - margem_seguranca
-            d_max_y = (cand["altura"] - gap_min * (ny + 1)) / float(
-                ny
-            ) - margem_seguranca
-            d_max_permitido = min(d_max_x, d_max_y)
-            for nome_d in ("diametro_tubo_frio", "diametro_tubo_quente"):
-                d_min_var = float(self.variaveis_config[nome_d]["min"])
-                d_alvo = max(d_min_var, d_max_permitido)
-                if cand[nome_d] > d_alvo:
-                    cand[nome_d] = round(d_alvo, 6)
+        # Passo 2: expandir largura e altura (somente se nao estiverem fixas)
+        if not (self.espaco_reduzido_ativo and self.fixar_dimensoes_no_maximo):
+            nx = reparado["furos_na_linha"]
+            ny = reparado["furos_na_coluna"]
+            d_max_atual = max(
+                reparado["diametro_tubo_frio"], reparado["diametro_tubo_quente"]
+            )
+            largura_min_nec = nx * d_max_atual + gap_min * (nx + 1) + margem_seguranca
+            altura_min_nec = ny * d_max_atual + gap_min * (ny + 1) + margem_seguranca
 
-        # Passo 1: tentar acomodar reduzindo os diametros ate o limite inferior
-        _ajustar_diametros(reparado)
-        reparado = self._normalizar_candidato(reparado)
-        valido, _, _ = self._validar_candidato(reparado)
-        if valido:
-            return reparado
+            reparado["largura"] = round(
+                min(
+                    float(self.variaveis_config["largura"]["max"]),
+                    max(reparado["largura"], largura_min_nec),
+                ),
+                6,
+            )
+            reparado["altura"] = round(
+                min(
+                    float(self.variaveis_config["altura"]["max"]),
+                    max(reparado["altura"], altura_min_nec),
+                ),
+                6,
+            )
+            if self.diametros_independentes:
+                self._ajustar_diametros_proporcionalmente(
+                    reparado, permitir_expansao=permitir_expansao
+                )
+            reparado = self._normalizar_candidato(reparado, aplicar_reducao=True)
+            valido, _, _ = self._validar_candidato(reparado, aplicar_reducao=True)
+            if valido:
+                return reparado
 
-        # Passo 2: expandir largura e altura ate o maximo permitido e reajustar diametros
-        nx = reparado["furos_na_linha"]
-        ny = reparado["furos_na_coluna"]
-        d_max_atual = max(
-            reparado["diametro_tubo_frio"], reparado["diametro_tubo_quente"]
-        )
-        largura_min_nec = nx * d_max_atual + gap_min * (nx + 1) + margem_seguranca
-        altura_min_nec = ny * d_max_atual + gap_min * (ny + 1) + margem_seguranca
-
-        reparado["largura"] = round(
-            min(
-                float(self.variaveis_config["largura"]["max"]),
-                max(reparado["largura"], largura_min_nec),
-            ),
-            6,
-        )
-        reparado["altura"] = round(
-            min(
-                float(self.variaveis_config["altura"]["max"]),
-                max(reparado["altura"], altura_min_nec),
-            ),
-            6,
-        )
-        _ajustar_diametros(reparado)
-        reparado = self._normalizar_candidato(reparado)
-        valido, _, _ = self._validar_candidato(reparado)
-        if valido:
-            return reparado
-
-        # Passo 3: se ainda nao couber, reduzir a quantidade de tubos preservando nx * ny >= 2
+        # Passo 3: reduzir quantidade de tubos preservando nx * ny >= 2
         min_nx = int(self.variaveis_config["furos_na_linha"]["min"])
         min_ny = int(self.variaveis_config["furos_na_coluna"]["min"])
         while reparado["furos_na_linha"] * reparado["furos_na_coluna"] > 2:
@@ -312,20 +543,23 @@ class OtimizadorTrocadorCalor:
                 reparado["furos_na_coluna"] = ny - 1
                 reduziu = True
             if not reduziu:
-                if nx >= ny and nx > min_nx and (nx - 1) * ny >= 2:
-                    reparado["furos_na_linha"] = nx - 1
-                elif ny > min_ny and nx * (ny - 1) >= 2:
+                if ny >= nx and ny > min_ny and nx * (ny - 1) >= 2:
                     reparado["furos_na_coluna"] = ny - 1
+                elif nx > min_nx and (nx - 1) * ny >= 2:
+                    reparado["furos_na_linha"] = nx - 1
                 else:
                     break
 
-            _ajustar_diametros(reparado)
-            reparado = self._normalizar_candidato(reparado)
-            valido, _, _ = self._validar_candidato(reparado)
+            reparado = self._normalizar_candidato(reparado, aplicar_reducao=True)
+            if self.diametros_independentes:
+                self._ajustar_diametros_proporcionalmente(
+                    reparado, permitir_expansao=permitir_expansao
+                )
+            valido, _, _ = self._validar_candidato(reparado, aplicar_reducao=True)
             if valido:
                 return reparado
 
-        return self._normalizar_candidato(reparado)
+        return self._normalizar_candidato(reparado, aplicar_reducao=True)
 
     def _calcular_objetivo(self, resultados, comprimento):
         q_medio = resultados.get("Q_medio")
@@ -362,8 +596,11 @@ class OtimizadorTrocadorCalor:
         nome_job_custom=None,
         manter_odb=False,
         ignorar_cache=False,
+        aplicar_reducao=True,
     ):
-        candidato = self._normalizar_candidato(candidato)
+        candidato = self._normalizar_candidato(
+            candidato, aplicar_reducao=aplicar_reducao
+        )
         chave = self._chave_candidato(candidato)
 
         if not ignorar_cache and chave in self._cache_avaliacoes:
@@ -372,7 +609,9 @@ class OtimizadorTrocadorCalor:
         if not ignorar_cache and self._total_avaliacoes >= self.max_avaliacoes:
             return None
 
-        valido, erro_validacao, matriz_secoes = self._validar_candidato(candidato)
+        valido, erro_validacao, matriz_secoes = self._validar_candidato(
+            candidato, aplicar_reducao=aplicar_reducao
+        )
         if not valido:
             registro_inv = {
                 "avaliacao": self._total_avaliacoes,
@@ -410,7 +649,7 @@ class OtimizadorTrocadorCalor:
         )
         print(
             "\n[Otimizacao | {} | Iter {} | {}] "
-            "L={:.3f}, H={:.3f}, Z={:.3f}, grade={}x{}, df={:.3f}, dq={:.3f}".format(
+            "L={:.3f}, H={:.3f}, Z={:.3f}, grade={}x{}, df={:.4f}, dq={:.4f}".format(
                 rotulo_eval,
                 iteracao,
                 fase,
@@ -546,12 +785,13 @@ class OtimizadorTrocadorCalor:
                 ]
                 print(
                     "  -> OK ({:.1f}s) | Q/Z={:.2f} W/m (melhor={:.2f} W/m) | "
-                    "Q={:.2f} W | Z={:.3f} m".format(
+                    "Q={:.2f} W | df={:.4f}, dq={:.4f}".format(
                         duracao,
                         valor_obj,
                         self.melhor_registro["valor_objetivo"],
                         registro["Q_medio"],
-                        candidato["comprimento"],
+                        candidato["diametro_tubo_frio"],
+                        candidato["diametro_tubo_quente"],
                     )
                 )
         except Exception as erro:
@@ -572,8 +812,11 @@ class OtimizadorTrocadorCalor:
         if quantidade <= 0:
             return []
 
+        base = self._normalizar_candidato(
+            self.parametros_iniciais, aplicar_reducao=True
+        )
         colunas = {}
-        for nome in NOMES_VARIAVEIS:
+        for nome in self.variaveis_ativas:
             limites = self.variaveis_config[nome]
             val_min = float(limites["min"])
             val_max = float(limites["max"])
@@ -581,31 +824,45 @@ class OtimizadorTrocadorCalor:
                 (i + self.rng.random()) / float(quantidade) for i in range(quantidade)
             ]
             self.rng.shuffle(estratos)
-            colunas[nome] = [val_min + u * (val_max - val_min) for u in estratos]
+            if self._eh_inteira(nome):
+                colunas[nome] = [
+                    min(
+                        int(val_max),
+                        int(math.floor(val_min + u * (val_max - val_min + 1.0))),
+                    )
+                    for u in estratos
+                ]
+            else:
+                colunas[nome] = [val_min + u * (val_max - val_min) for u in estratos]
 
         amostras = []
         chaves_vistas = set([self._chave_candidato(self.parametros_iniciais)])
         for indice in range(quantidade):
-            candidato = dict((nome, colunas[nome][indice]) for nome in NOMES_VARIAVEIS)
+            candidato = dict(base)
+            for nome in self.variaveis_ativas:
+                candidato[nome] = colunas[nome][indice]
             reparado = self._reparar_candidato(candidato)
-            valido, _, _ = self._validar_candidato(reparado)
+            valido, _, _ = self._validar_candidato(reparado, aplicar_reducao=True)
             chave = self._chave_candidato(reparado)
             if valido and chave not in chaves_vistas:
                 chaves_vistas.add(chave)
                 amostras.append(reparado)
 
         tentativas_extra = 0
-        max_tentativas_extra = quantidade * 5
+        max_tentativas_extra = quantidade * 6
         while len(amostras) < quantidade and tentativas_extra < max_tentativas_extra:
             tentativas_extra += 1
-            candidato = {}
-            for nome in NOMES_VARIAVEIS:
+            candidato = dict(base)
+            for nome in self.variaveis_ativas:
                 limites = self.variaveis_config[nome]
                 val_min = float(limites["min"])
                 val_max = float(limites["max"])
-                candidato[nome] = val_min + self.rng.random() * (val_max - val_min)
+                if self._eh_inteira(nome):
+                    candidato[nome] = self.rng.randint(int(val_min), int(val_max))
+                else:
+                    candidato[nome] = val_min + self.rng.random() * (val_max - val_min)
             reparado = self._reparar_candidato(candidato)
-            valido, _, _ = self._validar_candidato(reparado)
+            valido, _, _ = self._validar_candidato(reparado, aplicar_reducao=True)
             chave = self._chave_candidato(reparado)
             if valido and chave not in chaves_vistas:
                 chaves_vistas.add(chave)
@@ -748,7 +1005,6 @@ class OtimizadorTrocadorCalor:
             return arquivos_gerados
 
         try:
-            # 1. Convergencia da funcao objetivo (Q/Z em W/m)
             evals = [r["avaliacao"] for r in viaveis]
             objs = [r["valor_objetivo"] for r in viaveis]
             melhor_obj = [r["melhor_objetivo_ate_agora"] for r in viaveis]
@@ -792,7 +1048,6 @@ class OtimizadorTrocadorCalor:
             plt.close(fig)
             arquivos_gerados.append(caminho_conv)
 
-            # 2. Evolucao Q/Z vs Q_medio e Q/Z vs Comprimento Z
             qs = [r["Q_medio"] for r in viaveis]
             comprimentos = [r["comprimento"] for r in viaveis]
 
@@ -857,7 +1112,6 @@ class OtimizadorTrocadorCalor:
             plt.close(fig)
             arquivos_gerados.append(caminho_obj)
 
-            # 3. Comparacao normalizada Inicial vs Otimizado
             chaves_barra = (
                 ("Q_por_comprimento", "Q / Z (W/m)"),
                 ("Q_medio", "Q_medio (W)"),
@@ -984,18 +1238,35 @@ class OtimizadorTrocadorCalor:
             )
         )
         print(
+            "Variaveis ativas ({}): {}".format(
+                len(self.variaveis_ativas), ", ".join(self.variaveis_ativas)
+            )
+        )
+        if self.espaco_reduzido_ativo:
+            print(
+                "Espaco reduzido ATIVO: dimensoes_no_maximo={} | "
+                "diametros_independentes={} | expandir_ate_limite={} | "
+                "teto_diametro_config={}".format(
+                    self.fixar_dimensoes_no_maximo,
+                    self.diametros_independentes,
+                    self.expandir_diametros_ate_limite,
+                    self.respeitar_teto_diametro_config,
+                )
+            )
+        print(
             "Limites: max_iteracoes={} | max_avaliacoes={} | semente={}".format(
                 self.max_iteracoes, self.max_avaliacoes, self.semente_aleatoria
             )
         )
 
-        # Fase 0: Avaliacao do modelo inicial
+        # Fase 0: Avaliacao do modelo inicial (sem reducao, para referencia)
         self.registro_inicial = self._avaliar(
             self.parametros_iniciais,
             iteracao=0,
             fase="inicial",
             nome_job_custom="JobOpt_Inicial",
             manter_odb=self.manter_odb_finais,
+            aplicar_reducao=False,
         )
         if self.registro_inicial is None or not self.registro_inicial.get("viavel"):
             raise RuntimeError(
@@ -1006,11 +1277,18 @@ class OtimizadorTrocadorCalor:
                 )
             )
 
+        algoritmo_usado = (
+            "Hibrido LHS Viavel + Pattern Search (Hooke-Jeeves) Misto-Inteiro "
+            "com Diametros Independentes"
+        )
+        motivo_parada = "Limite maximo de iteracoes atingido."
+        convergiu = False
+
         # Fase 1: Exploracao global via Latin Hypercube Sampling viavel
         restante_apos_inicial = self.max_avaliacoes - self._total_avaliacoes
         n_exploracao = min(
-            14,
-            max(4, int(round(0.15 * self.max_avaliacoes))),
+            16,
+            max(6, int(round(0.15 * self.max_avaliacoes))),
             max(0, restante_apos_inicial),
         )
         amostras_lhs = self._gerar_amostras_lhs(n_exploracao)
@@ -1023,24 +1301,42 @@ class OtimizadorTrocadorCalor:
             for amostra in amostras_lhs:
                 if self._total_avaliacoes >= self.max_avaliacoes:
                     break
-                self._avaliar(amostra, iteracao=0, fase="exploracao_lhs")
+                self._avaliar(
+                    amostra,
+                    iteracao=0,
+                    fase="exploracao_lhs",
+                    aplicar_reducao=True,
+                )
 
         # Fase 2: Refinamento local via Pattern Search / Hooke-Jeeves misto-inteiro
         print("\n--- Fase 2: Refinamento local (Pattern Search misto-inteiro) ---")
-        ponto_atual = dict(self.melhor_registro["parametros"])
-        registro_atual = dict(self.melhor_registro)
+        viaveis_busca = [
+            r
+            for r in self.historico
+            if r.get("viavel") and r.get("fase") != "inicial"
+        ]
+        if self.espaco_reduzido_ativo and viaveis_busca:
+            registro_atual = dict(
+                max(viaveis_busca, key=lambda r: r["valor_objetivo"])
+            )
+            ponto_atual = dict(registro_atual["parametros"])
+        else:
+            ponto_atual = self._reparar_candidato(self.melhor_registro["parametros"])
+            registro_atual = dict(self.melhor_registro)
 
         passos_continuos = {}
-        for nome in NOMES_VARIAVEIS:
+        for nome in self.variaveis_ativas:
             if not self._eh_inteira(nome):
                 limites = self.variaveis_config[nome]
                 passos_continuos[nome] = 0.20 * (
                     float(limites["max"]) - float(limites["min"])
                 )
 
-        motivo_parada = "Limite maximo de iteracoes atingido."
-        convergiu = False
         iteracoes_estagnadas = 0
+        tem_ambos_diametros = (
+            "diametro_tubo_frio" in self.variaveis_ativas
+            and "diametro_tubo_quente" in self.variaveis_ativas
+        )
 
         for iteracao in range(1, self.max_iteracoes + 1):
             if self._total_avaliacoes >= self.max_avaliacoes:
@@ -1051,8 +1347,8 @@ class OtimizadorTrocadorCalor:
             registro_base_iter = dict(registro_atual)
             houve_melhoria = False
 
-            # Busca exploratoria coordenada a coordenada
-            for nome in NOMES_VARIAVEIS:
+            # Busca por coordenada individual
+            for nome in self.variaveis_ativas:
                 if self._total_avaliacoes >= self.max_avaliacoes:
                     break
 
@@ -1063,12 +1359,7 @@ class OtimizadorTrocadorCalor:
 
                     tentativa = dict(ponto_atual)
                     tentativa[nome] = tentativa[nome] + direcao * passo
-                    tentativa = self._normalizar_candidato(tentativa)
-
-                    # Ao aumentar quantidade de tubos ou diametro, repara gaps se necessario
-                    valido, _, _ = self._validar_candidato(tentativa)
-                    if not valido:
-                        tentativa = self._reparar_candidato(tentativa)
+                    tentativa = self._reparar_candidato(tentativa)
 
                     if self._chave_candidato(tentativa) == self._chave_candidato(
                         ponto_atual
@@ -1076,7 +1367,10 @@ class OtimizadorTrocadorCalor:
                         continue
 
                     reg_tentativa = self._avaliar(
-                        tentativa, iteracao=iteracao, fase="busca_exploratoria"
+                        tentativa,
+                        iteracao=iteracao,
+                        fase="busca_exploratoria",
+                        aplicar_reducao=True,
                     )
                     if self._eh_melhor(reg_tentativa, registro_atual):
                         ponto_atual = dict(reg_tentativa["parametros"])
@@ -1084,23 +1378,52 @@ class OtimizadorTrocadorCalor:
                         houve_melhoria = True
                         break
 
+            # Busca acoplada na fronteira de diametros (+df/-dq e -df/+dq)
+            if tem_ambos_diametros and self._total_avaliacoes < self.max_avaliacoes:
+                passo_f = passos_continuos["diametro_tubo_frio"]
+                passo_q = passos_continuos["diametro_tubo_quente"]
+                for sinal_f, sinal_q in ((1.0, -1.0), (-1.0, 1.0)):
+                    if self._total_avaliacoes >= self.max_avaliacoes:
+                        break
+                    tentativa = dict(ponto_atual)
+                    tentativa["diametro_tubo_frio"] += sinal_f * passo_f
+                    tentativa["diametro_tubo_quente"] += sinal_q * passo_q
+                    tentativa = self._reparar_candidato(tentativa)
+
+                    if self._chave_candidato(tentativa) == self._chave_candidato(
+                        ponto_atual
+                    ):
+                        continue
+
+                    reg_acoplado = self._avaliar(
+                        tentativa,
+                        iteracao=iteracao,
+                        fase="busca_acoplada_diametros",
+                        aplicar_reducao=True,
+                    )
+                    if self._eh_melhor(reg_acoplado, registro_atual):
+                        ponto_atual = dict(reg_acoplado["parametros"])
+                        registro_atual = dict(reg_acoplado)
+                        houve_melhoria = True
+                        break
+
             # Passo de extrapolacao (Pattern Move de Hooke-Jeeves)
             if houve_melhoria and self._total_avaliacoes < self.max_avaliacoes:
-                extrapolado = {}
-                for nome in NOMES_VARIAVEIS:
+                extrapolado = dict(ponto_atual)
+                for nome in self.variaveis_ativas:
                     extrapolado[nome] = ponto_atual[nome] + (
                         ponto_atual[nome] - ponto_base_iter[nome]
                     )
-                extrapolado = self._normalizar_candidato(extrapolado)
-                valido_ext, _, _ = self._validar_candidato(extrapolado)
-                if not valido_ext:
-                    extrapolado = self._reparar_candidato(extrapolado)
+                extrapolado = self._reparar_candidato(extrapolado)
 
                 if self._chave_candidato(extrapolado) != self._chave_candidato(
                     ponto_atual
                 ):
                     reg_ext = self._avaliar(
-                        extrapolado, iteracao=iteracao, fase="passo_padrao"
+                        extrapolado,
+                        iteracao=iteracao,
+                        fase="passo_padrao",
+                        aplicar_reducao=True,
                     )
                     if self._eh_melhor(reg_ext, registro_atual):
                         ponto_atual = dict(reg_ext["parametros"])
@@ -1147,10 +1470,13 @@ class OtimizadorTrocadorCalor:
                 for nome in passos_continuos:
                     passos_continuos[nome] *= 0.5
                 passo_rel_max = self._passo_relativo_maximo(passos_continuos)
-                print(
-                    "  [Iter {}] Sem melhoria; reduzindo passos continuos "
-                    "(passo relativo maximo = {:.5f}).".format(iteracao, passo_rel_max)
-                )
+                if passos_continuos:
+                    print(
+                        "  [Iter {}] Sem melhoria; reduzindo passos continuos "
+                        "(passo relativo maximo = {:.5f}).".format(
+                            iteracao, passo_rel_max
+                        )
+                    )
                 if passo_rel_max <= self.tol_variaveis:
                     motivo_parada = (
                         "Convergencia atingida: passo relativo ({:.2e}) <= {:.2e}.".format(
@@ -1177,6 +1503,7 @@ class OtimizadorTrocadorCalor:
                 nome_job_custom="JobOpt_Final",
                 manter_odb=True,
                 ignorar_cache=True,
+                aplicar_reducao=False,
             )
             if reg_final_odb is not None and reg_final_odb.get("viavel"):
                 self.melhor_registro["nome_job"] = "JobOpt_Final"
@@ -1195,6 +1522,15 @@ class OtimizadorTrocadorCalor:
                 "metrica": self.metrica_objetivo,
                 "unidade": self.unidade_objetivo,
                 "sentido": self.sentido_objetivo,
+                "variaveis_ativas": list(self.variaveis_ativas),
+                "espaco_reduzido": {
+                    "ativo": self.espaco_reduzido_ativo,
+                    "fixar_dimensoes_no_maximo": self.fixar_dimensoes_no_maximo,
+                    "diametros_independentes": self.diametros_independentes,
+                    "expandir_diametros_ate_limite": self.expandir_diametros_ate_limite,
+                    "respeitar_teto_diametro_config": self.respeitar_teto_diametro_config,
+                    "explorar_simetria_grade": self.explorar_simetria_grade,
+                },
                 "referencia_modelo_inicial": {
                     "Q_por_comprimento_0": self.q_por_comprimento_referencia,
                     "Q_0": self.q_referencia,
@@ -1205,7 +1541,7 @@ class OtimizadorTrocadorCalor:
                     "restricoes": self.tol_restricoes,
                 },
             },
-            "algoritmo": "Hibrido LHS Viavel + Pattern Search (Hooke-Jeeves) Misto-Inteiro",
+            "algoritmo": algoritmo_usado,
             "motivo_parada": motivo_parada,
             "total_avaliacoes": self._total_avaliacoes,
             "tempo_total_s": round(tempo_total, 3),

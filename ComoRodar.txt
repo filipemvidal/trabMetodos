@@ -1,0 +1,16 @@
+tem que estar na pasta raiz do projeto.
+
+# 1. Criar ambiente virtual (.venv) e instalar dependencias
+py -3 -m venv .venv
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+
+
+# 2. Executar a otimizacao no Abaqus
+abaqus cae noGUI=scripts/main.py -- otimizacao
+
+
+
+# 3. Gerar os graficos e imprimir a tabela no terminal
+.\.venv\Scripts\python.exe scripts\imprime.py resultados_otimizacao\otimizacao_historico.csv
